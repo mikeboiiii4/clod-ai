@@ -1,0 +1,24 @@
+# This folder also holds other projects and personal files.
+# Only Clod AI's own source is tracked: everything else is ignored by default.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/server.js
+!/library.js
+!/index.html
+!/icons/
+!/tray/
+!/installer/
+
+# build output and generated files
+/installer/build/
+/installer/*.png
+/tray/*.ico
+*.exe
+*.log
+
+# personal data the app writes next to itself (also covered by /* above)
+chats-backup*.json
+downloads-queue.json
+library-cache.json

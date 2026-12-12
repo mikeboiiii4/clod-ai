@@ -1,0 +1,1222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clod AI</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/icon-192.png" type="image/png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#262624">
+<style>
+  :root {
+    --bg: #faf9f5; --panel: #f0eee6; --text: #1f1e1d; --muted: #6b6a66; --line: #e3e0d6;
+    --accent: #c96442; --user: #e9e6dc; --tool: #f5f3ec; --err: #b3261e; --hover: #e6e3d8; --sel: #dedad0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1f1e1d; --panel: #262624; --text: #ecebe6; --muted: #9c9a92; --line: #3a3936;
+      --user: #33322f; --tool: #2a2927; --err: #f2867c; --hover: #302f2c; --sel: #3a3936; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--text); }
+  input, select, textarea, button { font: inherit; color: inherit; }
+  input, select { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 13px; }
+  input:disabled { opacity: .6; }
+  button { cursor: pointer; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 8px 12px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .icon { border: 0; background: none; padding: 0 6px; color: var(--muted); border-radius: 6px; line-height: 22px; }
+  .icon:hover { background: var(--sel); color: var(--text); }
+
+  /* Sidebar */
+  aside { width: 280px; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+  .side-top { padding: 16px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+  .side-top h1 { font-size: 15px; margin: 0; }
+  .side-top h1 .sub { font-size: 11.5px; font-weight: 400; color: var(--muted); margin-left: 4px; }
+  #chats { flex: 1; overflow-y: auto; padding: 0 8px 8px; }
+  .group { margin-bottom: 6px; }
+  .group-head { display: flex; align-items: center; gap: 4px; padding: 4px 6px; font-size: 12px; color: var(--muted);
+    cursor: pointer; border-radius: 6px; user-select: none; }
+  .group-head:hover { background: var(--hover); }
+  .group-head .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .group-head .caret { width: 12px; transition: transform .15s; }
+  .group.collapsed .caret { transform: rotate(-90deg); }
+  .group.collapsed .items { display: none; }
+  .chat { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 20px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
+  .chat:hover { background: var(--hover); }
+  .chat.active { background: var(--sel); }
+  .chat .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat .del { visibility: hidden; }
+  .chat:hover .del { visibility: visible; }
+  .spin { width: 10px; height: 10px; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%;
+    animation: spin .8s linear infinite; flex: none; }
+  .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .settings { border-top: 1px solid var(--line); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  label { font-size: 11.5px; color: var(--muted); display: block; margin-bottom: 2px; }
+  .status { font-size: 11.5px; color: var(--muted); }
+  .note { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  .note button { font-size: 12px; padding: 3px 8px; margin-top: 4px; }
+  .note code { font-size: 11px; }
+  .switch { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; user-select: none; }
+  .switch input { display: none; }
+  .track { width: 34px; height: 19px; border-radius: 10px; background: var(--line); position: relative; flex: none; transition: background .15s; }
+  .knob { position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+  .switch input:checked + .track { background: #3a9a5b; }
+  .switch input:checked + .track .knob { left: 17px; }
+  .switch-label { font-weight: 600; }
+  body.online .switch-label::after { content: ' (off)'; color: var(--accent); font-weight: 400; }
+  body.online #tabs { box-shadow: inset 0 -2px 0 var(--accent); }
+  .lib-open { font-size: 13px; padding: 6px 10px; text-align: left; }
+  .muted { color: var(--muted); }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 24px; }
+  .modal[hidden] { display: none; }
+  .lib { background: var(--bg); border: 1px solid var(--line); border-radius: 14px; width: min(980px, 100%); height: min(860px, 100%);
+    display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.35); overflow: hidden; }
+  .lib-top { display: flex; align-items: center; gap: 10px; padding: 14px 18px 8px; }
+  .lib-top h2 { font-size: 17px; margin: 0; }
+  .lib-top .muted { font-size: 13px; }
+  .lib-top .icon { font-size: 13px; padding: 2px 8px; }
+  .lib-controls { display: flex; gap: 8px; padding: 0 18px; }
+  .lib-controls input { flex: 1; font-size: 14px; padding: 8px 10px; }
+  .lib-controls select { width: auto; font-size: 13px; }
+  .lib-filters { display: flex; flex-wrap: wrap; gap: 14px; padding: 10px 18px 4px; font-size: 13px; }
+  .lib-filters label { white-space: nowrap; display: flex; align-items: center; gap: 5px; color: var(--text); font-size: 13px; margin: 0; cursor: pointer; }
+  .lib-note { font-size: 12px; padding: 2px 18px 10px; border-bottom: 1px solid var(--line); }
+  #libList { flex: 1; overflow-y: auto; }
+  .lib-empty { padding: 40px; text-align: center; color: var(--muted); }
+  .lib-empty.err { color: var(--err); }
+  .lib-row { border-bottom: 1px solid var(--line); }
+  .lib-head { padding: 11px 18px; cursor: pointer; }
+  .lib-head:hover, .lib-row.open .lib-head { background: var(--panel); }
+  .lib-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 15px; }
+  .cap { font-size: 11px; padding: 1px 7px; border-radius: 6px; background: var(--user); color: var(--muted); }
+  .cap.inst { background: #3a9a5b; color: #fff; }
+  .lib-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .lib-desc { font-size: 13px; margin-top: 3px; }
+  .lib-tags { width: calc(100% - 36px); margin: 4px 18px 10px; border-collapse: collapse; font-size: 13px; }
+  .lib-tags th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11.5px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+  .lib-tags td { padding: 5px 8px; border-bottom: 1px solid var(--line); }
+  .lib-tags code { font-size: 12.5px; }
+  .lib-tags .get { padding: 3px 10px; font-size: 12.5px; background: var(--accent); border-color: var(--accent); color: #fff; }
+  .lib-tags .ok { color: #3a9a5b; font-weight: 600; }
+  .fit { font-size: 11.5px; padding: 1px 7px; border-radius: 6px; white-space: nowrap; }
+  .fit-gpu { background: rgba(58,154,91,.18); color: #3a9a5b; }
+  .fit-ram { background: rgba(201,100,66,.16); color: var(--accent); }
+  .fit-cloud { background: rgba(80,140,220,.18); color: #4a8ad8; }
+  .more { margin: 0 18px 12px; font-size: 12.5px; padding: 4px 10px; }
+  .lib-foot { font-size: 11.5px; padding: 8px 18px; border-top: 1px solid var(--line); }
+  #resources { border-top: 1px solid var(--line); padding: 10px 14px 8px; }
+  .res-toggle { cursor: pointer; user-select: none; }
+  #resources.collapsed #resBody { display: none; }
+  #resources.collapsed .res-toggle { margin-bottom: 0; }
+  .res { display: grid; grid-template-columns: 34px minmax(28px, 1fr) 80px; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
+  .res-l { color: var(--muted); font-weight: 600; font-size: 11.5px; }
+  .res .bar { margin: 0; height: 7px; }
+  .res .bar > div { background: #3a9a5b; transition: width .6s, background .3s; }
+  .res .bar > div.warm { background: #d9a03a; }
+  .res .bar > div.hot { background: var(--err); }
+  .res .bar > div.off { background: transparent; }
+  .res-v { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  #resModel { margin-top: 3px; line-height: 1.4; }
+  #downloads { border-top: 1px solid var(--line); padding: 10px 14px; }
+  .dl-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  .dl-head .icon { font-size: 11.5px; font-weight: 400; }
+  .dl { margin-bottom: 9px; font-size: 12.5px; }
+  .dl-top { display: flex; justify-content: space-between; gap: 6px; }
+  .dl-top .n { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dl-top .pct { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 3px 0 2px; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+  .dl.ok .bar > div { background: #3a9a5b; }
+  .dl.bad .bar > div { background: var(--err); }
+  .dl-sub { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pull summary { font-size: 11.5px; color: var(--muted); cursor: pointer; }
+  .pull-row { display: flex; gap: 6px; margin-top: 6px; }
+  .pull-row button { padding: 4px 10px; font-size: 13px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--err); }
+  .dot.ok { background: #3a9a5b; }
+
+  /* Tabs */
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #tabs { display: flex; align-items: flex-end; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--line);
+    background: var(--panel); overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; min-height: 41px; }
+  .tab { display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 6px 6px 6px 12px; border: 1px solid transparent;
+    border-bottom: 0; border-radius: 8px 8px 0 0; font-size: 13px; cursor: pointer; color: var(--muted); white-space: nowrap; }
+  .tab:hover { background: var(--hover); }
+  .tab.active { background: var(--bg); border-color: var(--line); color: var(--text); margin-bottom: -1px; padding-bottom: 7px; }
+  .tab .title { overflow: hidden; text-overflow: ellipsis; }
+  .tab-group { font-size: 11.5px; color: var(--muted); padding: 0 10px 9px 4px; white-space: nowrap; font-weight: 600; }
+  .tab-add { margin-bottom: 4px; font-size: 16px; }
+  .dock-toggle { margin: 0 0 6px auto; font-size: 12.5px; white-space: nowrap; }
+
+  /* Chat */
+  #logs { flex: 1; position: relative; min-height: 0; }
+
+  /* Activity dock (right) */
+  #dock { width: 380px; flex: none; background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  body.dock-off #dock { display: none; }
+  @media (max-width: 1100px) { #dock { position: fixed; right: 0; top: 0; bottom: 0; z-index: 5; box-shadow: -8px 0 30px rgba(0,0,0,.3); width: min(380px, 90vw); } }
+  .dock-head { display: flex; align-items: center; padding: 11px 12px 9px 16px; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .dock-status { display: flex; align-items: center; gap: 9px; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 13px; min-height: 42px; }
+  .dock-status .txt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dock-status code { font-size: 12px; }
+  .pulse { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex: none; animation: pulse 1.2s ease-in-out infinite; }
+  .pulse.idle { background: #3a9a5b; animation: none; }
+  .pulse.err { background: var(--err); animation: none; }
+  @keyframes pulse { 50% { opacity: .3; transform: scale(.8); } }
+  .dock-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .dock-sec { padding: 8px 10px 4px; border-bottom: 1px solid var(--line); }
+  .dock-sec.grow { flex: 1; min-height: 120px; overflow-y: auto; border-bottom: 0; }
+  #dockFiles { max-height: 150px; overflow-y: auto; }
+  .dock-sec-h { font-size: 11.5px; font-weight: 600; color: var(--muted); padding: 0 6px 6px; text-transform: uppercase; letter-spacing: .04em; }
+  .dock-empty { font-size: 12.5px; color: var(--muted); padding: 2px 6px 8px; }
+  .frow { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .frow:hover, .frow.sel { background: var(--sel); }
+  .frow .fn { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .n-add { color: #3a9a5b; font-variant-numeric: tabular-nums; font-size: 12px; }
+  .n-del { color: var(--err); font-variant-numeric: tabular-nums; font-size: 12px; }
+  .diff-view { border-bottom: 1px solid var(--line); max-height: 45%; overflow: auto; background: var(--bg); }
+  .diff-head { position: sticky; top: 0; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .diff-head b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .diff { font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre; padding: 4px 0; }
+  .diff div { padding: 0 10px; }
+  .diff .a { background: rgba(58,154,91,.16); }
+  .diff .d { background: rgba(220,70,60,.16); }
+  .diff .h { color: var(--muted); background: var(--panel); padding-top: 3px; padding-bottom: 3px; font-family: system-ui, sans-serif; }
+  .srow { border-radius: 6px; font-size: 13px; }
+  .srow > .sline { display: flex; align-items: center; gap: 7px; padding: 4px 6px; cursor: pointer; border-radius: 6px; }
+  .srow > .sline:hover { background: var(--sel); }
+  .srow .si { width: 16px; text-align: center; flex: none; }
+  .srow .sl { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srow .sd { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .srow .ok { color: #3a9a5b; } .srow .bad { color: var(--err); }
+  .srow .spin { width: 9px; height: 9px; }
+  .sdetail { margin: 2px 0 8px 29px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow: auto; max-height: 300px; }
+  .sdetail pre { margin: 0; padding: 8px 10px; font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+  .sdetail .lbl { font-size: 11px; color: var(--muted); padding: 6px 10px 0; font-family: system-ui, sans-serif; }
+  .turn { font-size: 11.5px; color: var(--muted); padding: 8px 6px 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-top: 1px dashed var(--line); margin-top: 4px; }
+  .turn:first-child { border-top: 0; margin-top: 0; }
+  .dock-btn { margin: 0 0 4px auto; font-size: 12.5px; padding: 3px 10px; }
+  .log { position: absolute; inset: 0; overflow-y: auto; padding: 24px max(24px, calc((100% - 820px) / 2)); display: none; }
+  .log.show { display: block; }
+  .msg { margin: 0 0 16px; white-space: pre-wrap; word-wrap: break-word; }
+  .msg.user { background: var(--user); padding: 10px 14px; border-radius: 12px; margin-left: 15%; }
+  .msg.assistant code { background: var(--tool); padding: 1px 5px; border-radius: 4px; }
+  .msg.assistant pre { background: var(--tool); padding: 10px; border-radius: 8px; overflow-x: auto; white-space: pre; }
+  details.tool { background: var(--tool); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 0 0 12px; font-size: 13px; }
+  details.tool summary { cursor: pointer; color: var(--muted); }
+  details.tool pre { margin: 6px 0 0; white-space: pre-wrap; max-height: 300px; overflow: auto; font-size: 12px; }
+  .err { color: var(--err); font-size: 13px; margin-bottom: 12px; white-space: pre-wrap; }
+  .meta { color: var(--muted); font-size: 12px; margin: -8px 0 16px; }
+  .empty { color: var(--muted); text-align: center; margin-top: 20vh; }
+  .mn { margin-top: 5px; line-height: 1.4; }
+  .mn b { display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; }
+  .mn-g { color: #3a9a5b; } .mn-w { color: #d08a3c; }
+  .mn-s { color: var(--muted); font-style: italic; }
+  .switch { text-align: center; font-size: 12px; color: var(--muted); margin: 4px 0 16px; display: flex; align-items: center; gap: 10px; }
+  .switch::before, .switch::after { content: ''; flex: 1; border-top: 1px dashed var(--line); }
+  .interrupted { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted);
+    border: 1px dashed var(--line); border-radius: 10px; padding: 10px 14px; margin: 0 0 16px; }
+  .interrupted span { flex: 1; min-width: 200px; }
+  .continue-btn { background: var(--accent); border-color: var(--accent); color: #fff; font-size: 13px; padding: 6px 12px; }
+  form { display: flex; gap: 8px; padding: 14px max(24px, calc((100% - 820px) / 2)) 20px; border-top: 1px solid var(--line); }
+  @media (max-width: 900px) {
+    aside { width: 210px; }
+    form { padding: 10px; }
+    .log { padding: 16px; }
+  }
+  @media (max-width: 600px) {
+    aside { width: 160px; }
+    form button { padding: 6px 8px; }
+  }
+  textarea { flex: 1; min-width: 0; resize: none; min-height: 48px; max-height: 220px; padding: 12px; border: 1px solid var(--line);
+    border-radius: 12px; background: var(--bg); }
+</style>
+</head>
+<body>
+<aside>
+  <div class="side-top">
+    <h1>Clod AI <span class="sub">local agent</span></h1>
+    <button id="newChat">+ New chat</button>
+    <label class="switch" title="On: nothing leaves this PC. Off: allows web tools, Ollama cloud models and network commands.">
+      <input type="checkbox" id="localOnly"><span class="track"><span class="knob"></span></span>
+      <span class="switch-label">🔒 Local only</span>
+    </label>
+    <div id="modeNote" class="note" style="margin-top:-4px"></div>
+  </div>
+  <div id="chats"></div>
+  <div id="resources">
+    <div class="dl-head res-toggle" title="Click to show or hide"><span>Resources</span><span id="power" class="muted"></span></div>
+    <div id="resBody">
+      <div class="res"><span class="res-l">CPU</span><div class="bar"><div id="rCpu"></div></div><span class="res-v" id="vCpu">–</span></div>
+      <div class="res"><span class="res-l">RAM</span><div class="bar"><div id="rRam"></div></div><span class="res-v" id="vRam">–</span></div>
+      <div class="res"><span class="res-l">GPU</span><div class="bar"><div id="rGpu"></div></div><span class="res-v" id="vGpu">–</span></div>
+      <div class="res"><span class="res-l">VRAM</span><div class="bar"><div id="rVram"></div></div><span class="res-v" id="vVram">–</span></div>
+      <div id="resModel" class="dl-sub"></div>
+    </div>
+  </div>
+  <div id="downloads" hidden>
+    <div class="dl-head"><span>Downloads</span><button class="icon" id="dlClear" title="Clear finished">Clear</button></div>
+    <div id="dlList"></div>
+  </div>
+  <div class="settings">
+    <div><label for="model">Model (local, Ollama)</label><select id="model"></select>
+      <div id="modelNote" class="note"></div></div>
+    <button id="openLib" type="button" class="lib-open">📚 Model library…</button>
+    <div><label for="cwd">Working folder</label>
+      <div class="pull-row"><input id="cwd" spellcheck="false" list="folderList" placeholder="D:\path\to\folder">
+        <button id="browse" type="button" title="Choose a folder">Browse…</button></div>
+      <datalist id="folderList"></datalist>
+      <div id="cwdNote" class="note"></div></div>
+    <div><label for="perm">Permissions</label>
+      <select id="perm">
+        <option value="bypassPermissions">Full access (files, commands, tasks)</option>
+        <option value="acceptEdits">Edit files only (commands refused)</option>
+        <option value="default">Read only (edits and commands refused)</option>
+        <option value="plan">Plan only</option>
+      </select></div>
+    <div class="status" id="status">Loading…</div>
+  </div>
+</aside>
+<main>
+  <div id="tabs"></div>
+  <div id="logs"></div>
+  <form id="form">
+    <textarea id="prompt" placeholder="Message Clod AI…  (Enter to send, Shift+Enter for new line)"></textarea>
+    <button class="primary" id="send" type="submit">Send</button>
+    <button id="stop" type="button" disabled>Stop</button>
+  </form>
+</main>
+<aside id="dock">
+  <div class="dock-head">
+    <b>Activity</b><span style="flex:1"></span>
+    <button class="icon" id="dockClose" title="Hide the activity panel">✕</button>
+  </div>
+  <div id="dockStatus" class="dock-status"></div>
+  <div class="dock-body">
+    <div class="dock-sec"><div class="dock-sec-h">Files changed <span id="filesCount" class="muted"></span></div><div id="dockFiles"></div></div>
+    <div id="diffView" class="diff-view" hidden></div>
+    <div class="dock-sec grow"><div class="dock-sec-h">Steps <span id="stepsCount" class="muted"></span></div><div id="dockSteps"></div></div>
+  </div>
+</aside>
+<div id="libModal" class="modal" hidden>
+  <div class="lib">
+    <div class="lib-top">
+      <h2>Model library</h2>
+      <span id="libCount" class="muted"></span>
+      <span style="flex:1"></span>
+      <button id="libRefresh" class="icon" title="Reload the list from ollama.com">↻ Refresh</button>
+      <button id="libClose" class="icon" title="Close (Esc)">✕</button>
+    </div>
+    <div class="lib-controls">
+      <input id="libSearch" placeholder="Search models, e.g. coder, qwen, vision…" spellcheck="false">
+      <select id="libSort">
+        <option value="popular">Most popular</option>
+        <option value="newest">Newest</option>
+        <option value="small">Smallest</option>
+        <option value="name">Name</option>
+      </select>
+    </div>
+    <div class="lib-filters">
+      <label><input type="checkbox" id="fGpu"> Fits on GPU</label>
+      <label><input type="checkbox" id="fThink"> Thinking</label>
+      <label><input type="checkbox" id="fVision"> Vision</label>
+      <label><input type="checkbox" id="fInst"> Installed</label>
+    </div>
+    <div class="lib-note muted">Only models that work here are listed: they support tools, have enough context for Claude Code, and fit this PC
+      (32 GB RAM, 8 GB GPU). <b>Fits on GPU</b> = fastest. <b>GPU + RAM</b> = works, slower. Click a model to see its sizes.</div>
+    <div id="libList"></div>
+    <div class="lib-foot muted"><span id="libAge"></span></div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'cc-gui-chats';
+let info = { models: [{ id: 'gemma4:e4b', label: 'gemma4:e4b', provider: 'ollama' }], home: '' };
+const modelKey = (provider, id) => `${provider || 'ollama'}|${id}`;
+const findModel = key => info.models.find(m => modelKey(m.provider, m.id) === key);
+const modelLabel = c => info.models.find(m => m.id === c.model)?.label || c.model;
+let state = JSON.parse(localStorage.getItem(KEY) || 'null') ||
+  { chats: [], activeId: null, collapsed: {}, defaults: {} };
+const live = {}; // chatId -> { runId, el (log div), busy, unread }
+
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const chat = id => state.chats.find(c => c.id === id);
+const active = () => chat(state.activeId);
+const base = p => (p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+let backupTimer = null;
+function save() {
+  for (const c of state.chats) if (live[c.id]?.el) c.html = live[c.id].el.innerHTML;
+  const json = JSON.stringify(state);
+  localStorage.setItem(KEY, json);
+  // also keep a copy in a file next to the GUI (at most every few seconds)
+  clearTimeout(backupTimer);
+  backupTimer = setTimeout(() => fetch('/api/state', { method: 'PUT', body: JSON.stringify(state), keepalive: json.length < 60000 }).catch(() => {}), 3000);
+}
+
+function logFor(c) {
+  if (!live[c.id]) live[c.id] = {};
+  const L = live[c.id];
+  if (!L.el) {
+    L.el = document.createElement('div');
+    L.el.className = 'log';
+    L.el.innerHTML = c.html || '<div class="empty">Ask anything. Clod AI runs the Claude Code agent in your working folder, on your local model.</div>';
+    L.el.querySelectorAll('.busy').forEach(b => b.remove()); // leftovers from a run cut off by a reload
+    $('logs').appendChild(L.el);
+  }
+  return L.el;
+}
+
+function newChat(cwd) {
+  const cur = active();
+  const c = {
+    id: uid(), title: 'New chat', sessionId: null, created: Date.now(),
+    cwd: cwd || cur?.cwd || info.home,
+    model: cur?.model || state.defaults.model || info.models[0].id,
+    provider: cur?.provider || state.defaults.provider || info.models[0].provider,
+    perm: cur?.perm || state.defaults.perm || 'bypassPermissions', html: ''
+  };
+  state.chats.unshift(c);
+  select(c.id);
+  $('prompt').focus();
+}
+
+function select(id) {
+  state.activeId = id;
+  if (live[id]) live[id].unread = false;
+  const c = active();
+  document.querySelectorAll('.log').forEach(l => l.classList.remove('show'));
+  const el = logFor(c); el.classList.add('show'); el.scrollTop = el.scrollHeight;
+  if (!usable(findModel(modelKey(c.provider, c.model)))) {
+    // model gone, blocked by Local only, or can't use tools: fall back to the first usable one
+    const m = info.models.find(usable) || info.models[0];
+    c.model = m.id; c.provider = 'ollama';
+  }
+  $('model').value = modelKey(c.provider, c.model);
+  modelNote();
+  $('cwd').value = c.cwd; $('perm').value = c.perm;
+  $('cwd').title = c.cwd;
+  // A Claude session lives in its folder, so changing it on a started chat opens a new chat there
+  $('cwdNote').textContent = c.sessionId ? 'Changing the folder starts a new chat there.' : '';
+  dockFile = null;
+  refreshButtons(); render(); renderDock(); save();
+}
+
+function removeChat(id) {
+  const c = chat(id);
+  if (live[id]?.runId) stopRun(id);
+  if (c.sessionId && !confirm(`Delete "${c.title}"?`)) return;
+  live[id]?.el?.remove(); delete live[id];
+  state.chats = state.chats.filter(x => x.id !== id);
+  if (state.activeId === id) {
+    const next = state.chats.find(x => x.cwd === c.cwd) || state.chats[0];
+    if (next) select(next.id); else newChat(c.cwd);
+  }
+  render(); save();
+}
+
+function rename(id) {
+  const c = chat(id);
+  const t = prompt('Rename chat', c.title);
+  if (t && t.trim()) { c.title = t.trim(); render(); save(); }
+}
+
+function badge(c) {
+  const L = live[c.id];
+  if (L?.runId) return '<span class="spin" title="Working"></span>';
+  if (L?.unread) return '<span class="unread" title="New reply"></span>';
+  return '';
+}
+
+function groups() {
+  const map = new Map();
+  for (const c of state.chats) {
+    const k = c.cwd.toLowerCase();
+    if (!map.has(k)) map.set(k, { cwd: c.cwd, chats: [] });
+    map.get(k).chats.push(c);
+  }
+  return [...map.values()];
+}
+
+function render() {
+  const a = active();
+  $('chats').innerHTML = groups().map(g => `
+    <div class="group ${state.collapsed[g.cwd.toLowerCase()] ? 'collapsed' : ''}" data-cwd="${esc(g.cwd)}">
+      <div class="group-head" title="${esc(g.cwd)}">
+        <span class="caret">▾</span><span class="name">📁 ${esc(base(g.cwd))}</span>
+        <button class="icon add" title="New chat in this folder">+</button>
+      </div>
+      <div class="items">${g.chats.map(c => `
+        <div class="chat ${c.id === a?.id ? 'active' : ''}" data-id="${c.id}" title="${esc(c.title)}">
+          ${badge(c)}<span class="title">${esc(c.title)}</span>
+          <button class="icon del" title="Delete chat">×</button>
+        </div>`).join('')}
+      </div>
+    </div>`).join('');
+
+  $('folderList').innerHTML = groups().map(g => `<option value="${esc(g.cwd)}">`).join('');
+
+  // Tab strip: the chats of the active chat's folder
+  const tabChats = a ? state.chats.filter(c => c.cwd.toLowerCase() === a.cwd.toLowerCase()) : [];
+  $('tabs').innerHTML = (a ? `<span class="tab-group" title="${esc(a.cwd)}">📁 ${esc(base(a.cwd))}</span>` : '') +
+    tabChats.map(c => `
+      <div class="tab ${c.id === a.id ? 'active' : ''}" data-id="${c.id}" title="${esc(c.title)}">
+        ${badge(c)}<span class="title">${esc(c.title)}</span><button class="icon del" title="Close chat">×</button>
+      </div>`).join('') +
+    `<button class="icon tab-add" title="New chat in this folder">+</button>` +
+    (state.dockOpen ? '' : `<button class="icon dock-toggle" title="Show what the agent is doing">◧ Activity</button>`);
+}
+
+function refreshButtons() {
+  const running = !!live[state.activeId]?.runId;
+  $('send').disabled = running; $('stop').disabled = !running;
+}
+
+// Sidebar and tab clicks
+$('chats').addEventListener('click', e => {
+  const g = e.target.closest('.group');
+  if (e.target.closest('.add')) return newChat(g.dataset.cwd);
+  if (e.target.closest('.group-head')) {
+    const k = g.dataset.cwd.toLowerCase();
+    state.collapsed[k] = !state.collapsed[k]; render(); return save();
+  }
+  const item = e.target.closest('.chat');
+  if (!item) return;
+  if (e.target.closest('.del')) return removeChat(item.dataset.id);
+  select(item.dataset.id);
+});
+$('chats').addEventListener('dblclick', e => { const i = e.target.closest('.chat'); if (i) rename(i.dataset.id); });
+$('tabs').addEventListener('click', e => {
+  if (e.target.closest('.tab-add')) return newChat(active()?.cwd);
+  if (e.target.closest('.dock-toggle')) { state.dockOpen = true; render(); renderDock(); return save(); }
+  const t = e.target.closest('.tab'); if (!t) return;
+  if (e.target.closest('.del')) return removeChat(t.dataset.id);
+  select(t.dataset.id);
+});
+$('tabs').addEventListener('dblclick', e => { const t = e.target.closest('.tab'); if (t) rename(t.dataset.id); });
+$('tabs').addEventListener('auxclick', e => { const t = e.target.closest('.tab'); if (t && e.button === 1) removeChat(t.dataset.id); });
+
+// Settings apply to the active chat
+$('model').onchange = () => {
+  const m = findModel($('model').value); const c = active();
+  const before = c.model;
+  c.model = state.defaults.model = m.id; c.provider = state.defaults.provider = m.provider;
+  // Mid-chat switch: the conversation carries over; mark where the new model takes over
+  if (c.sessionId && before !== m.id) {
+    const log = logFor(c);
+    const last = log.lastElementChild;
+    const note = last?.classList.contains('switch') ? last : log.appendChild(Object.assign(document.createElement('div'), { className: 'switch' }));
+    note.textContent = `Switched to ${m.label}. The conversation so far carries over${live[c.id]?.runId ? ' (from your next message)' : ''}.`;
+    log.scrollTop = log.scrollHeight;
+  }
+  modelNote(); save();
+};
+
+function modelNote() {
+  const m = findModel($('model').value);
+  // What each model is good and bad at, from testing on this PC (RTX 4060 8 GB, 32 GB RAM, 64K context)
+  const tips = {
+    'qwen3-coder:30b': {
+      good: 'Coding: fixing bugs, adding features, running tests. Solved our test task correctly, first edit, in ~3 min.',
+      weak: 'Slow to start (~1 min before its first step). Uses most of your RAM (runs ~75% on CPU). Sometimes repeats its summary or leaves a stray "<tool_call>" in replies.',
+      speed: 'Slow but reliable · OK on battery (mixture-of-experts)',
+    },
+    'gpt-oss:20b': {
+      good: 'General tasks, reasoning, explaining code, planning. Solid with tools.',
+      weak: 'Not as strong as qwen3-coder at writing code. Uses GPU + RAM. Not yet put through a full coding test here.',
+      speed: 'Medium · OK on battery (mixture-of-experts)',
+    },
+    'qwen3:30b': {
+      good: 'Thinking through problems, planning, writing and questions. Try it to plan, then switch to qwen3-coder to build.',
+      weak: 'Thinks at length before answering, so replies take a while. Weaker than qwen3-coder at code. Not yet put through a full coding test here.',
+      speed: 'Slow · OK on battery (mixture-of-experts)',
+    },
+    'qwen3:8b': {
+      good: 'Quick questions, small single-file edits, simple commands. Handled a basic chat and command test fine.',
+      weak: 'Struggles with multi-step work: on a "continue the task" test it used the wrong tools and was still going after 6 min. At 64K context it spills half onto the CPU.',
+      speed: 'Fast for short tasks · drains battery more (dense model)',
+    },
+    'qwen3:4b': {
+      good: 'Very quick answers and tiny tasks. Lightest model, easiest on battery.',
+      weak: 'Expect it to lose track on anything multi-step or across several files. Not yet tested here.',
+      speed: 'Fastest · best on battery',
+    },
+    'gemma4:e4b': {
+      good: 'Simple questions and small edits. Fits fully on the GPU.',
+      weak: 'Slow even for tiny tasks here (~50 s to answer "2+2", mostly reading Claude Code\'s long instructions). Not a good fit for multi-step coding.',
+      speed: 'Medium · fits on the GPU',
+    },
+  };
+  const t = m && tips[m.id];
+  const el = $('modelNote');
+  if (info.noModels) el.textContent = "Ollama isn't reachable or has no models. Check Ollama is running and its model location in Ollama's settings.";
+  else if (m?.cloud) el.textContent = "Runs on Ollama's servers. Your prompts and files go online.";
+  else if (t) el.innerHTML = `<div class="mn"><b class="mn-g">Good for</b> ${esc(t.good)}</div>
+      <div class="mn"><b class="mn-w">Weak at</b> ${esc(t.weak)}</div>
+      <div class="mn mn-s">${esc(t.speed)}</div>`;
+  else el.textContent = m ? 'Runs locally on this PC. Not tested here yet.' : '';
+}
+
+// ---- Resource monitor: refreshes every 2 s while the page is visible ----
+const gibPair = (a, b) => `${(a / 1073741824).toFixed(1)}/${(b / 1073741824).toFixed(1)} GB`; // Task Manager units
+function setBar(id, pct, text) {
+  const el = $('r' + id);
+  el.style.width = pct == null ? '0%' : Math.min(100, pct) + '%';
+  el.className = pct == null ? 'off' : pct >= 90 ? 'hot' : pct >= 70 ? 'warm' : '';
+  $('v' + id).textContent = text;
+}
+let resTimer = null;
+async function pollStats() {
+  clearTimeout(resTimer);
+  if (!document.hidden && !state.resCollapsed) {
+    try {
+      const s = await (await fetch('/api/stats')).json();
+      setBar('Cpu', s.cpu, s.cpu + '%');
+      setBar('Ram', 100 * s.ramUsed / s.ramTotal, gibPair(s.ramUsed, s.ramTotal));
+      if (s.gpu) {
+        setBar('Gpu', s.gpu.util, `${s.gpu.util}% · ${s.gpu.temp}°`);
+        $('vGpu').title = `${s.gpu.name}: ${s.gpu.temp}°C, ${s.gpu.watts} W`;
+        setBar('Vram', 100 * s.gpu.memUsed / s.gpu.memTotal, gibPair(s.gpu.memUsed, s.gpu.memTotal));
+      } else {
+        setBar('Gpu', null, s.gpuAsleep ? 'asleep' : 'n/a');
+        setBar('Vram', null, s.gpuAsleep ? 'asleep' : 'n/a');
+      }
+      $('power').textContent = s.power?.percent == null ? '' : (s.power.onBattery ? '🔋 ' : '🔌 ') + s.power.percent + '%';
+      $('power').title = s.power?.onBattery ? 'On battery. The GPU is only checked when a model is on it, to save battery.' : 'Plugged in';
+      $('resModel').innerHTML = s.loaded.length
+        ? s.loaded.map(m => {
+            const g = m.size ? Math.round(100 * m.vram / m.size) : 0;
+            return `<b>${esc(m.name)}</b> loaded · ${g === 100 ? 'all on GPU' : g === 0 ? 'all on CPU' : `${g}% GPU / ${100 - g}% CPU`}`;
+          }).join('<br>')
+        : 'No model loaded';
+    } catch {}
+  }
+  resTimer = setTimeout(pollStats, 2000);
+}
+document.querySelector('.res-toggle').onclick = () => {
+  state.resCollapsed = !state.resCollapsed;
+  $('resources').classList.toggle('collapsed', state.resCollapsed); save();
+  if (!state.resCollapsed) pollStats();
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollStats(); });
+
+// ---- Model library: every model that works in this GUI on this PC, searchable ----
+let lib = null, libOpen = {}, libAll = {};
+const FIT = { gpu: ['Fits on GPU', 'fit-gpu'], 'gpu+ram': ['GPU + RAM', 'fit-ram'], cloud: ['Cloud', 'fit-cloud'] };
+const installed = tag => info.models.some(m => m.id === tag || m.id === tag + ':latest' || m.id.replace(/:latest$/, '') === tag);
+const dlFor = tag => lastDownloads.find(d => d.name === tag && (!d.done || d.status === 'done'));
+const updatedTime = m => Date.parse(m.updated) || 0;
+
+async function openLibrary(refresh = false) {
+  $('libModal').hidden = false; $('libSearch').focus();
+  if (lib && !refresh) return renderLibrary();
+  $('libList').innerHTML = '<div class="lib-empty">Loading the model library from ollama.com… (first time takes about 15 seconds)</div>';
+  try {
+    const r = await (await fetch('/api/library' + (refresh ? '?refresh=1' : ''))).json();
+    if (r.error) throw new Error(r.error);
+    lib = r;
+  } catch (e) { $('libList').innerHTML = `<div class="lib-empty err">${esc(e.message)}</div>`; return; }
+  renderLibrary();
+}
+
+// Sizes shown for a model: cloud sizes only when Local only is off
+const visibleVariants = m => m.variants.filter(v => v.fit !== 'cloud' || !state.localOnly);
+const mainVariants = vs => { const plain = vs.filter(v => !(v.tag.split(':')[1] || '').includes('-')); return plain.length ? plain : vs.slice(0, 3); };
+
+function renderLibrary() {
+  if (!lib) return;
+  const q = $('libSearch').value.trim().toLowerCase();
+  const f = { gpu: $('fGpu').checked, think: $('fThink').checked, vision: $('fVision').checked, inst: $('fInst').checked };
+  let list = lib.models.map(m => ({ m, vs: visibleVariants(m) })).filter(({ m, vs }) => {
+    if (!vs.length) return false;
+    if (q && !(m.name + ' ' + m.description).toLowerCase().includes(q)) return false;
+    if (f.gpu && !vs.some(v => v.fit === 'gpu')) return false;
+    if (f.think && !m.caps.includes('thinking')) return false;
+    if (f.vision && !m.caps.includes('vision')) return false;
+    if (f.inst && !vs.some(v => installed(v.tag))) return false;
+    return true;
+  });
+  const sort = $('libSort').value;
+  const smallest = ({ vs }) => Math.min(...vs.map(v => v.bytes || Infinity));
+  list.sort(sort === 'name' ? (a, b) => a.m.name.localeCompare(b.m.name)
+    : sort === 'newest' ? (a, b) => updatedTime(b.m) - updatedTime(a.m)
+    : sort === 'small' ? (a, b) => smallest(a) - smallest(b)
+    : (a, b) => a.m.rank - b.m.rank);
+  $('libCount').textContent = `${list.length} of ${lib.models.length} models`;
+  $('libAge').textContent = lib.at ? `List from ${new Date(lib.at).toLocaleString()}` : '';
+  if (!list.length) { $('libList').innerHTML = '<div class="lib-empty">No models match. Try clearing the search or filters.</div>'; return; }
+  $('libList').innerHTML = list.map(({ m, vs }) => {
+    const open = libOpen[m.name];
+    const shown = libAll[m.name] ? vs : mainVariants(vs);
+    const sizes = mainVariants(vs).map(v => (v.tag.split(':')[1] || 'latest')).join(' · ');
+    const has = vs.some(v => installed(v.tag));
+    return `<div class="lib-row ${open ? 'open' : ''}" data-name="${esc(m.name)}">
+      <div class="lib-head">
+        <div class="lib-title"><b>${esc(m.name)}</b>
+          ${m.caps.filter(c => c !== 'tools').map(c => `<span class="cap">${esc(c)}</span>`).join('')}
+          ${has ? '<span class="cap inst">installed</span>' : ''}</div>
+        <div class="lib-meta">${esc(sizes)}${m.updatedAgo ? ' · updated ' + esc(m.updatedAgo) + ' ago' : ''}</div>
+        <div class="lib-desc">${esc(m.description)}</div>
+      </div>
+      ${open ? `<table class="lib-tags"><tr><th>Model</th><th>Size</th><th>Context</th><th>Runs on</th><th></th></tr>
+        ${shown.map(v => {
+          const d = dlFor(v.tag);
+          const act = installed(v.tag) ? '<span class="ok">✓ Installed</span>'
+            : v.fit === 'cloud' ? '<span class="muted">No download needed</span>'
+            : d && !d.done ? `<span class="muted">${d.total ? Math.floor(100 * d.completed / d.total) + '%' : 'Queued'}</span>`
+            : `<button class="get" data-tag="${esc(v.tag)}">Download</button>`;
+          return `<tr><td><code>${esc(v.tag)}</code></td><td>${esc(v.size || '—')}</td><td>${esc(v.context || '')}</td>
+            <td><span class="fit ${FIT[v.fit][1]}">${FIT[v.fit][0]}</span></td><td>${act}</td></tr>`;
+        }).join('')}</table>
+        ${vs.length > shown.length ? `<button class="more" data-name="${esc(m.name)}">Show all ${vs.length} variants (other precisions)</button>` : ''}` : ''}
+    </div>`;
+  }).join('');
+}
+
+$('openLib').onclick = () => openLibrary();
+$('libClose').onclick = () => { $('libModal').hidden = true; };
+$('libModal').addEventListener('mousedown', e => { if (e.target.id === 'libModal') $('libModal').hidden = true; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('libModal').hidden) $('libModal').hidden = true; });
+$('libRefresh').onclick = () => openLibrary(true);
+['libSearch', 'libSort', 'fGpu', 'fThink', 'fVision', 'fInst'].forEach(id => $(id).addEventListener('input', renderLibrary));
+$('libList').addEventListener('click', async e => {
+  const get = e.target.closest('.get');
+  if (get) {
+    get.disabled = true; get.textContent = 'Queued';
+    const r = await (await fetch('/api/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: get.dataset.tag, localOnly: state.localOnly }) })).json();
+    if (r.error) { get.textContent = 'Error'; get.title = r.error; }
+    return pollDownloads();
+  }
+  const more = e.target.closest('.more');
+  if (more) { libAll[more.dataset.name] = true; return renderLibrary(); }
+  const head = e.target.closest('.lib-head');
+  if (head) { const n = head.parentElement.dataset.name; libOpen[n] = !libOpen[n]; renderLibrary(); }
+});
+
+// Downloads panel: polls the server's download queue and draws a progress bar per model
+const gb = b => (b / 1e9).toFixed(1) + ' GB';
+let dlTimer = null, dlSeen = {}, dlRate = {}, lastDownloads = [];
+async function pollDownloads() {
+  clearTimeout(dlTimer);
+  let list = [];
+  try { list = await (await fetch('/api/downloads')).json(); } catch {}
+  lastDownloads = list;
+  if (!$('libModal').hidden && lib) {
+    // refresh download percentages in the library without losing scroll position
+    const s = $('libList').scrollTop; renderLibrary(); $('libList').scrollTop = s;
+  }
+  $('downloads').hidden = !list.length;
+  const now = Date.now();
+  $('dlList').innerHTML = list.map(d => {
+    const pct = d.total ? Math.min(100, 100 * d.completed / d.total) : 0;
+    // speed, smoothed over the last few seconds
+    const prev = dlRate[d.name];
+    if (!d.done && prev && now > prev.t) {
+      const inst = (d.completed - prev.c) / ((now - prev.t) / 1000);
+      prev.speed = prev.speed == null ? inst : prev.speed * 0.7 + inst * 0.3;
+    }
+    dlRate[d.name] = { t: now, c: d.completed, speed: prev?.speed };
+    const speed = dlRate[d.name].speed;
+    const eta = speed > 0 && d.total ? Math.round((d.total - d.completed) / speed) : null;
+    const etaTxt = eta == null ? '' : eta > 3600 ? ` · ${Math.floor(eta / 3600)}h ${Math.round(eta % 3600 / 60)}m left`
+      : eta > 60 ? ` · ${Math.round(eta / 60)} min left` : ` · ${eta}s left`;
+    const sub = d.error ? 'Failed: ' + esc(d.error)
+      : d.status === 'done' ? `Ready · ${gb(d.total)}`
+      : d.status === 'queued' ? 'Waiting…'
+      : d.total ? `${gb(d.completed)} of ${gb(d.total)}${speed > 0 ? ` · ${(speed / 1e6).toFixed(1)} MB/s` : ''}${etaTxt}`
+      : esc(d.status);
+    return `<div class="dl ${d.error ? 'bad' : d.status === 'done' ? 'ok' : ''}">
+      <div class="dl-top"><span class="n" title="${esc(d.name)}">${esc(d.name)}</span><span class="pct">${d.status === 'queued' ? '' : Math.floor(pct) + '%'}</span></div>
+      <div class="bar"><div style="width:${d.status === 'done' ? 100 : pct}%"></div></div>
+      <div class="dl-sub">${sub}</div></div>`;
+  }).join('');
+  // When a download finishes, refresh the model list so it can be picked
+  for (const d of list) if (d.done && !dlSeen[d.name] && d.status === 'done') { dlSeen[d.name] = true; loadModels(); }
+  const pending = list.some(d => !d.done);
+  dlTimer = setTimeout(pollDownloads, pending ? 1000 : 10000);
+}
+$('dlClear').onclick = async () => { await fetch('/api/downloads/clear', { method: 'POST' }); pollDownloads(); };
+$('perm').onchange = () => { active().perm = state.defaults.perm = $('perm').value; save(); };
+// Working folder: typed, picked from recent folders, or chosen with the Windows folder picker
+async function applyFolder(p) {
+  const c = active();
+  const r = await (await fetch('/api/checkdir', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: p }) })).json();
+  if (!r.ok) {
+    $('cwdNote').textContent = `Folder not found: ${p}`;
+    $('cwd').value = c.cwd;
+    return;
+  }
+  if (r.path.toLowerCase() === c.cwd.toLowerCase()) { select(c.id); return; }
+  if (c.sessionId || live[c.id]?.runId) newChat(r.path); // started chats stay in their folder
+  else { c.cwd = r.path; select(c.id); }
+}
+$('cwd').onchange = () => { const v = $('cwd').value.trim(); if (v) applyFolder(v); else $('cwd').value = active().cwd; };
+$('cwd').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('cwd').blur(); } });
+$('browse').onclick = async () => {
+  $('browse').disabled = true;
+  $('cwdNote').textContent = 'Folder picker is open. It may be behind this window.';
+  try {
+    const r = await (await fetch('/api/pickfolder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: active().cwd }) })).json();
+    if (r.path) await applyFolder(r.path); else select(state.activeId);
+  } finally { $('browse').disabled = false; }
+};
+
+function md(s) {
+  return esc(s)
+    .replace(/```[\w-]*\n?([\s\S]*?)```/g, (_, c) => `<pre>${c}</pre>`)
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+}
+function toolSummary(t) {
+  const i = t.input || {};
+  const arg = i.command || i.file_path || i.path || i.pattern || i.url || i.description || '';
+  return `🔧 ${t.name}${arg ? ' · ' + String(arg).slice(0, 90) : ''}`;
+}
+
+// ======== Activity dock: what the agent is doing, its steps, and the files it changed ========
+const MAX_STEPS = 150;
+const activity = c => (c.activity ||= { steps: [], status: 'idle', text: 'Idle', since: Date.now() });
+const relPath = (c, p) => {
+  if (!p) return '';
+  const norm = s => s.replace(/\\/g, '/').replace(/\/+$/, '');
+  const base = norm(c.cwd) + '/', full = norm(p);
+  return full.toLowerCase().startsWith(base.toLowerCase()) ? full.slice(base.length) : full;
+};
+const TOOL_ICON = { Bash: '▶', Read: '📄', Edit: '✏️', MultiEdit: '✏️', Write: '📝', NotebookEdit: '✏️', Glob: '🔍', Grep: '🔍', Task: '🧩', Agent: '🧩' };
+function describe(c, name, input) {
+  const i = input || {}, f = relPath(c, i.file_path || i.notebook_path || i.path);
+  if (name === 'Bash') return ['Running', i.command || ''];
+  if (name === 'Read') return ['Reading', f];
+  if (/Edit/.test(name)) return ['Editing', f];
+  if (name === 'Write') return ['Writing', f];
+  if (name === 'Glob' || name === 'Grep') return ['Searching', i.pattern || ''];
+  if (name === 'Task' || name === 'Agent') return ['Delegating', i.description || ''];
+  return ['Using ' + name, f || i.description || ''];
+}
+function setStatus(c, status, text) {
+  const a = activity(c);
+  if (a.status !== status || a.text !== text) { a.status = status; a.text = text; a.since = Date.now(); }
+  dockSoon(c);
+}
+function stepStart(c, id, name) {
+  const a = activity(c);
+  if (a.steps.some(s => s.id === id)) return;
+  a.steps.push({ id, name, input: null, status: 'running', t0: Date.now() });
+  if (a.steps.length > MAX_STEPS) a.steps.splice(0, a.steps.length - MAX_STEPS);
+  dockSoon(c);
+}
+function stepInput(c, id, name, input) {
+  const a = activity(c);
+  let s = a.steps.find(x => x.id === id);
+  if (!s) { stepStart(c, id, name); s = a.steps.find(x => x.id === id); }
+  // keep stored inputs small enough for the browser's storage
+  const small = JSON.parse(JSON.stringify(input || {}, (k, v) => typeof v === 'string' && v.length > 20000 ? v.slice(0, 20000) + '\n…(cut)' : v));
+  s.input = small;
+  const [verb, what] = describe(c, name, small);
+  setStatus(c, 'tool', `${verb} <code>${esc(String(what).slice(0, 80))}</code>`);
+}
+function stepResult(c, id, out, isError) {
+  const s = activity(c).steps.find(x => x.id === id);
+  if (!s) return;
+  s.status = isError ? 'error' : 'done'; s.t1 = Date.now();
+  s.out = out.length > 4000 ? out.slice(0, 4000) + '\n…(cut)' : out;
+  setStatus(c, 'thinking', 'Thinking…');
+}
+
+// Line diff (longest common subsequence) for the edit previews
+function lineDiff(a, b) {
+  const A = a === '' ? [] : a.split('\n'), B = b === '' ? [] : b.split('\n');
+  if (A.length * B.length > 250000) return [...A.map(l => ['d', l]), ...B.map(l => ['a', l])];
+  const m = A.length, n = B.length, L = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
+  for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = []; let i = 0, j = 0;
+  while (i < m && j < n) {
+    if (A[i] === B[j]) { out.push([' ', A[i]]); i++; j++; }
+    else if (L[i + 1][j] >= L[i][j + 1]) out.push(['d', A[i++]]);
+    else out.push(['a', B[j++]]);
+  }
+  while (i < m) out.push(['d', A[i++]]);
+  while (j < n) out.push(['a', B[j++]]);
+  return out;
+}
+// The file changes inside a step: [{ old, new }] pieces
+function editsOf(s) {
+  const i = s.input || {};
+  if (s.name === 'Edit') return [{ old: i.old_string || '', neu: i.new_string || '' }];
+  if (s.name === 'MultiEdit') return (i.edits || []).map(e => ({ old: e.old_string || '', neu: e.new_string || '' }));
+  if (s.name === 'Write') return [{ old: '', neu: i.content || '', whole: true }];
+  if (s.name === 'NotebookEdit') return [{ old: '', neu: i.new_source || '' }];
+  return [];
+}
+function changedFiles(c) {
+  const files = new Map();
+  for (const s of activity(c).steps) {
+    if (s.status === 'error') continue;
+    const pieces = editsOf(s);
+    if (!pieces.length) continue;
+    const path = relPath(c, (s.input || {}).file_path || (s.input || {}).notebook_path);
+    if (!path) continue;
+    const f = files.get(path) || { path, add: 0, del: 0, steps: [] };
+    for (const p of pieces) for (const [t] of lineDiff(p.old, p.neu)) { if (t === 'a') f.add++; else if (t === 'd') f.del++; }
+    f.steps.push(s); files.set(path, f);
+  }
+  return [...files.values()];
+}
+function diffHtml(pieces) {
+  return pieces.map((p, k) => {
+    const rows = lineDiff(p.old, p.neu).map(([t, l]) =>
+      `<div class="${t === 'a' ? 'a' : t === 'd' ? 'd' : ''}">${t === 'a' ? '+' : t === 'd' ? '-' : ' '} ${esc(l)}</div>`).join('');
+    return (pieces.length > 1 || p.whole ? `<div class="h">${p.whole ? 'File written' : 'Change ' + (k + 1)}</div>` : '') + rows;
+  }).join('');
+}
+
+let dockQueued = false, dockFile = null, dockOpenSteps = {};
+function dockSoon(c) {
+  if (c && c.id !== state.activeId) return;
+  if (dockQueued) return;
+  dockQueued = true;
+  requestAnimationFrame(() => { dockQueued = false; renderDock(); });
+}
+const dur = ms => ms < 1000 ? ms + 'ms' : ms < 60000 ? (ms / 1000).toFixed(1) + 's' : Math.floor(ms / 60000) + 'm ' + Math.round(ms % 60000 / 1000) + 's';
+function renderDock() {
+  document.body.classList.toggle('dock-off', !state.dockOpen);
+  const c = active(); if (!c || !state.dockOpen) return;
+  const a = activity(c), running = !!live[c.id]?.runId;
+  // status line
+  const cls = running ? '' : a.status === 'error' ? 'err' : 'idle';
+  const txt = running ? a.text : a.status === 'error' ? a.text : (a.last ? a.last : 'Idle');
+  $('dockStatus').innerHTML = `<span class="pulse ${cls}"></span><span class="txt">${txt}</span>` +
+    (running ? `<span class="muted">${dur(Date.now() - (a.runStart || Date.now()))}</span>` : '');
+  // files changed
+  const files = changedFiles(c);
+  $('filesCount').textContent = files.length ? `(${files.length})` : '';
+  $('dockFiles').innerHTML = files.length ? files.map(f =>
+    `<div class="frow ${dockFile === f.path ? 'sel' : ''}" data-path="${esc(f.path)}" title="${esc(f.path)}">
+      <span>📄</span><span class="fn">${esc(f.path)}</span><span class="n-add">+${f.add}</span><span class="n-del">−${f.del}</span></div>`).join('')
+    : '<div class="dock-empty">No files changed in this chat yet.</div>';
+  // diff for the selected file
+  const sel = files.find(f => f.path === dockFile);
+  $('diffView').hidden = !sel;
+  if (sel) $('diffView').innerHTML = `<div class="diff-head"><b title="${esc(sel.path)}">${esc(sel.path)}</b>
+      <span class="n-add">+${sel.add}</span><span class="n-del">−${sel.del}</span><button class="icon" id="diffClose" title="Close">✕</button></div>
+      <div class="diff">${diffHtml(sel.steps.flatMap(editsOf))}</div>`;
+  // steps
+  const box = $('dockSteps'), nearBottom = box.parentElement.scrollHeight - box.parentElement.scrollTop - box.parentElement.clientHeight < 60;
+  $('stepsCount').textContent = a.steps.length ? `(${a.steps.length})` : '';
+  box.innerHTML = a.steps.length ? a.steps.map(s => {
+    if (s.turn) return `<div class="turn" title="${esc(s.turn)}">› ${esc(s.turn)}</div>`;
+    const [verb, what] = s.input ? describe(c, s.name, s.input) : ['Preparing ' + s.name, ''];
+    const st = s.status === 'running' ? '<span class="spin"></span>' : s.status === 'error' ? '<span class="bad">⚠</span>' : '<span class="ok">✓</span>';
+    const time = s.t1 ? dur(s.t1 - s.t0) : dur(Date.now() - s.t0);
+    let detail = '';
+    if (dockOpenSteps[s.id]) {
+      const i = s.input || {};
+      const pieces = editsOf(s);
+      detail = `<div class="sdetail">${
+        pieces.length ? `<div class="diff">${diffHtml(pieces)}</div>`
+        : `<div class="lbl">${s.name === 'Bash' ? 'Command' : 'Input'}</div><pre>${esc(s.name === 'Bash' ? i.command || '' : JSON.stringify(i, null, 2))}</pre>`
+      }${s.out != null ? `<div class="lbl">${s.status === 'error' ? 'Error' : 'Result'}</div><pre>${esc(s.out || '(no output)')}</pre>` : ''}</div>`;
+    }
+    return `<div class="srow" data-id="${esc(s.id)}"><div class="sline" title="${esc(verb + ' ' + what)}">
+      <span class="si">${TOOL_ICON[s.name] || '🔧'}</span><span class="sl">${esc(verb)} <span class="muted">${esc(String(what).slice(0, 120))}</span></span>
+      <span class="sd">${time}</span>${st}</div>${detail}</div>`;
+  }).join('') : '<div class="dock-empty">Steps appear here while the agent works: commands, file reads, edits.</div>';
+  if (nearBottom) box.parentElement.scrollTop = box.parentElement.scrollHeight;
+}
+$('dockFiles').addEventListener('click', e => {
+  const r = e.target.closest('.frow'); if (!r) return;
+  dockFile = dockFile === r.dataset.path ? null : r.dataset.path; renderDock();
+});
+$('diffView').addEventListener('click', e => { if (e.target.id === 'diffClose') { dockFile = null; renderDock(); } });
+$('dockSteps').addEventListener('click', e => {
+  const r = e.target.closest('.srow'); if (!r || e.target.closest('.sdetail')) return;
+  dockOpenSteps[r.dataset.id] = !dockOpenSteps[r.dataset.id]; renderDock();
+});
+$('dockClose').onclick = () => { state.dockOpen = false; renderDock(); render(); save(); };
+setInterval(() => { const c = active(); if (c && live[c.id]?.runId && state.dockOpen) renderDock(); }, 1000); // live timers
+
+let unloading = false;
+window.addEventListener('beforeunload', () => { unloading = true; });
+
+// "Continue where it left off" after an interrupted run: resumes the same conversation
+document.getElementById('logs').addEventListener('click', e => {
+  const b = e.target.closest('.continue-btn'); if (!b) return;
+  const c = chat(b.dataset.chat); if (!c || live[c.id]?.runId) return;
+  b.disabled = true;
+  sendTo(c, 'Your previous run was interrupted before it finished. Check what was already done, then continue where you left off.');
+});
+
+// On open: reconnect to runs still working on the server, and flag ones that were cut off
+async function resumePending() {
+  let serverRuns = [];
+  try { serverRuns = await (await fetch('/api/runs')).json(); } catch {}
+  for (const c of state.chats) {
+    if (!c.pending) continue;
+    if (serverRuns.some(r => r.runId === c.pending.runId)) sendTo(c, c.pending.prompt, c.pending);
+    else {
+      const log = logFor(c);
+      const n = document.createElement('div'); n.className = 'interrupted';
+      n.innerHTML = `<span>⏸ Interrupted: the GUI server stopped while the agent was working. Work it finished before that is kept.</span>
+        <button class="continue-btn" data-chat="${esc(c.id)}">Continue where it left off</button>`;
+      log.querySelectorAll('.busy').forEach(b => b.remove());
+      log.appendChild(n);
+      const a = activity(c); a.status = 'error'; a.last = a.text = 'Interrupted';
+      delete c.pending;
+    }
+  }
+  render(); renderDock(); save();
+}
+
+// reattach: a run saved in c.pending that may still be working on the server (after the window was reopened)
+async function sendTo(c, prompt, reattach = null) {
+  if (!live[c.id]) live[c.id] = {};
+  const L = live[c.id]; const log = logFor(c);
+  const add = (cls, text, tag = 'div') => {
+    log.querySelector('.empty')?.remove();
+    const el = document.createElement(tag); el.className = cls;
+    if (text != null) el.textContent = text;
+    log.appendChild(el);
+    if (log.scrollHeight - log.scrollTop - log.clientHeight < 300) log.scrollTop = log.scrollHeight;
+    return el;
+  };
+
+  const act = activity(c);
+  if (!reattach) {
+    if (c.title === 'New chat') c.title = prompt.replace(/\s+/g, ' ').slice(0, 40);
+    add('msg user', prompt);
+    L.runId = uid();
+    act.steps.push({ id: uid(), turn: prompt.replace(/\s+/g, ' ').slice(0, 100) });
+    // a snapshot to rebuild from if the window is reopened while this run is still going
+    c.pending = { runId: L.runId, prompt, t0: Date.now(), html: log.innerHTML, steps: act.steps.length };
+  } else {
+    log.innerHTML = reattach.html;            // replaying the run redraws everything after this point
+    act.steps.length = Math.min(act.steps.length, reattach.steps);
+    L.runId = reattach.runId;
+  }
+  render(); refreshButtons(); save();
+
+  const t0 = reattach ? reattach.t0 : c.pending.t0;
+  let busy = add('meta busy', 'Thinking…');
+  const tick = setInterval(() => { if (busy) busy.textContent = `Thinking… ${Math.round((Date.now() - t0) / 1000)}s`; }, 1000);
+  const settle = () => { busy?.remove(); busy = null; };
+  const reBusy = () => { if (!busy) busy = add('meta busy', 'Thinking…'); else log.appendChild(busy); };
+  let textEl = null, text = '', shownErr = false, errored = false;
+  const tools = {};
+  const blocks = {}; // stream block index -> tool being prepared (for the live dock)
+  let gotEnd = false, gone = false;
+  act.runStart = t0; act.last = '';
+  setStatus(c, 'thinking', 'Thinking…');
+
+  const handle = ev => {
+    if (ev.type === 'system' && ev.subtype === 'init') c.sessionId = ev.session_id;
+    else if (ev.type === 'stream_event') {
+      const e = ev.event;
+      if (e.type === 'message_start') { textEl = null; text = ''; }
+      if (e.type === 'content_block_start') {
+        const cb = e.content_block || {};
+        if (cb.type === 'tool_use') { blocks[e.index] = { id: cb.id, name: cb.name, json: '' }; stepStart(c, cb.id, cb.name); setStatus(c, 'tool', `Preparing ${esc(cb.name)}…`); }
+        else if (cb.type === 'thinking') setStatus(c, 'thinking', 'Thinking…');
+        else if (cb.type === 'text') setStatus(c, 'writing', 'Writing reply…');
+      }
+      if (e.type === 'content_block_delta' && e.delta.type === 'input_json_delta' && blocks[e.index]) blocks[e.index].json += e.delta.partial_json || '';
+      if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') {
+        if (!textEl) { settle(); textEl = add('msg assistant'); text = ''; }
+        text += e.delta.text; textEl.innerHTML = md(text);
+        if (log.scrollHeight - log.scrollTop - log.clientHeight < 300) log.scrollTop = log.scrollHeight;
+      }
+      if (e.type === 'content_block_stop') {
+        textEl = null;
+        const b = blocks[e.index];
+        if (b) { try { stepInput(c, b.id, b.name, JSON.parse(b.json || '{}')); } catch {} delete blocks[e.index]; }
+      }
+    }
+    else if (ev.type === 'assistant') {
+      for (const b of ev.message.content || []) if (b.type === 'tool_use') {
+        stepInput(c, b.id, b.name, b.input); // the complete input, also when streaming gave none
+        if (tools[b.id]) continue;
+        const d = add('tool', null, 'details');
+        d.innerHTML = '<summary></summary><pre></pre>';
+        d.querySelector('summary').textContent = toolSummary(b);
+        d.querySelector('pre').textContent = JSON.stringify(b.input, null, 2);
+        tools[b.id] = d; reBusy();
+      }
+    }
+    else if (ev.type === 'user') {
+      for (const b of ev.message.content || []) if (b.type === 'tool_result') {
+        const out = Array.isArray(b.content) ? b.content.map(x => x.text || '').join('\n') : String(b.content ?? '');
+        stepResult(c, b.tool_use_id, out, !!b.is_error);
+        if (!tools[b.tool_use_id]) continue;
+        tools[b.tool_use_id].querySelector('pre').textContent += '\n\n→ ' + out.slice(0, 5000);
+        if (b.is_error) tools[b.tool_use_id].querySelector('summary').textContent += '  ⚠';
+      }
+    }
+    else if (ev.type === 'result' && ev.is_error && ev.result) { add('err', ev.result); shownErr = true; }
+    // The CLI's own exit message repeats an error already shown, in a less readable form
+    else if (ev.type === 'gui' && ev.event === 'error') { errored = true; if (!shownErr) add('err', ev.message); }
+    else if (ev.type === 'gui' && ev.event === 'end') gotEnd = true;
+  };
+
+  try {
+    const res = reattach
+      ? await fetch('/api/run?id=' + encodeURIComponent(L.runId))
+      : await fetch('/api/chat', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt, sessionId: c.sessionId, runId: L.runId, chatId: c.id, model: c.model, cwd: c.cwd, localOnly: state.localOnly, permissionMode: c.perm })
+        });
+    if (res.status === 404) { gone = true; throw new Error('gone'); }
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (line.trim()) try { handle(JSON.parse(line)); } catch { add('err', line); }
+      }
+    }
+  } catch (err) {
+    // a lost connection is reported as "Interrupted" below, not as a raw error
+    if (!gone && !/network|fetch/i.test(String(err))) add('err', String(err));
+    errored = true;
+  }
+
+  clearInterval(tick);
+  if (unloading) return; // the window is closing: the run keeps going on the server and is picked up next time
+  settle();
+  // The stream ended without the run finishing: the server stopped (Quit, restart, reboot)
+  const interrupted = !gotEnd;
+  if (interrupted) {
+    errored = true;
+    const n = add('interrupted');
+    n.innerHTML = `<span>⏸ Interrupted: the GUI server stopped while the agent was working. Work it finished before that is kept.</span>
+      <button class="continue-btn" data-chat="${esc(c.id)}">Continue where it left off</button>`;
+  } else add('meta', `${modelLabel(c)} · ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  delete c.pending;
+  // wrap up the dock: steps cut off by Stop, and a one-line summary
+  for (const s of act.steps) if (s.status === 'running') { s.status = 'error'; s.t1 = Date.now(); s.out = s.out ?? (interrupted ? 'Interrupted: the server stopped.' : 'Stopped before it finished.'); }
+  const thisRun = act.steps.slice(act.steps.findLastIndex(s => s.turn) + 1);
+  const failed = shownErr || errored;
+  act.status = failed ? 'error' : 'idle';
+  act.last = `${interrupted ? 'Interrupted' : failed ? 'Ended with an error' : 'Done'} after ${dur(Date.now() - t0)} · ${thisRun.length} step${thisRun.length === 1 ? '' : 's'}`;
+  if (failed) act.text = act.last;
+  L.runId = null;
+  if (state.activeId !== c.id) L.unread = true; else select(c.id);
+  render(); refreshButtons(); save(); updateStatus();
+}
+
+function stopRun(id) {
+  const runId = live[id]?.runId;
+  if (runId) fetch('/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ runId }) });
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const p = $('prompt').value.trim(); const c = active();
+  if (!p || !c || live[c.id]?.runId) return;
+  $('prompt').value = ''; $('prompt').style.height = '';
+  sendTo(c, p);
+};
+$('prompt').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); }
+});
+$('prompt').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 'px'; });
+$('stop').onclick = () => stopRun(state.activeId);
+$('newChat').onclick = () => newChat();
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); }
+  if (e.ctrlKey && e.key === 'Tab') { // cycle tabs in the current folder
+    e.preventDefault();
+    const a = active(); const list = state.chats.filter(c => c.cwd.toLowerCase() === a.cwd.toLowerCase());
+    const i = list.indexOf(a); select(list[(i + (e.shiftKey ? -1 : 1) + list.length) % list.length].id);
+  }
+});
+window.addEventListener('beforeunload', save);
+
+function updateStatus() {
+  const n = Object.values(live).filter(l => l.runId).length;
+  $('status').innerHTML = `<span class="dot ${info.ollamaUp ? 'ok' : ''}"></span>` +
+    (info.ollamaUp ? 'Ollama running' : 'Ollama not reachable — start Ollama') + (n ? ` · ${n} working` : '');
+}
+
+async function loadModels(reselect = true) {
+  info = await (await fetch('/api/info')).json();
+  info.noModels = info.ollamaUp === false && !info.models.length;
+  if (!info.models.length) info.models = [{ id: 'gemma4:e4b', label: 'gemma4:e4b', provider: 'ollama' }];
+  // Models that can't use tools can't run Claude Code: list them last, greyed out
+  info.models.sort((a, b) => (b.tools !== false) - (a.tools !== false));
+  if (state.defaults.provider && state.defaults.provider !== 'ollama') { // clear a non-Ollama default
+    state.defaults.provider = 'ollama'; state.defaults.model = info.models[0].id;
+  }
+  renderModels();
+  if (reselect && active()) select(state.activeId);
+  updateStatus();
+}
+
+// The models that can be picked now: cloud models only while Local only is off
+const usable = m => m && m.tools !== false && !(state.localOnly && m.cloud);
+function renderModels() {
+  const opt = m => `<option value="${esc(modelKey(m.provider, m.id))}"${m.tools === false ? ' disabled' : ''}>${esc(m.label)}${m.tools === false ? ' (no tool support)' : ''}</option>`;
+  const local = info.models.filter(m => !m.cloud), cloud = info.models.filter(m => m.cloud);
+  $('model').innerHTML = (!state.localOnly && cloud.length)
+    ? `<optgroup label="On this PC">${local.map(opt).join('')}</optgroup><optgroup label="Ollama cloud (online)">${cloud.map(opt).join('')}</optgroup>`
+    : local.map(opt).join('');
+}
+
+// Local only switch: on = no web tools, no cloud models, network commands blocked
+function applyLocalOnly() {
+  $('localOnly').checked = state.localOnly;
+  document.body.classList.toggle('online', !state.localOnly);
+  $('modeNote').textContent = state.localOnly
+    ? 'Web tools, cloud models and network commands are blocked.'
+    : 'Online: web tools, cloud models and network commands allowed.';
+  renderModels();
+  if (active()) select(state.activeId);
+  if (lib) renderLibrary();
+}
+$('localOnly').onchange = () => { state.localOnly = $('localOnly').checked; applyLocalOnly(); save(); };
+
+async function init() {
+  // No chats in this browser (e.g. Chrome data was cleared): restore them from the backup file
+  if (!state.chats.length) {
+    try {
+      const backup = await (await fetch('/api/state')).json();
+      if (backup && Array.isArray(backup.chats) && backup.chats.length) state = backup;
+    } catch {}
+  }
+  if (state.localOnly === undefined) state.localOnly = true; // private by default
+  if (state.dockOpen === undefined) state.dockOpen = true;
+  // steps left "running" by a reload or closed window can't finish any more
+  for (const c of state.chats) for (const s of c.activity?.steps || [])
+    if (s.status === 'running') { s.status = 'error'; s.t1 = s.t1 || s.t0; s.out = s.out ?? 'Interrupted (page was reloaded or closed).'; }
+  await loadModels(false);
+  applyLocalOnly();
+  $('resources').classList.toggle('collapsed', !!state.resCollapsed);
+  pollStats();
+  pollDownloads();
+  resumePending();
+  // Bring over the single chat from the earlier version
+  const old = JSON.parse(localStorage.getItem('cc-gui') || 'null');
+  if (old && !state.chats.length && old.sessionId) {
+    state.chats.push({ id: uid(), title: 'Earlier chat', sessionId: old.sessionId, created: Date.now(),
+      cwd: old.cwd || info.home, model: old.model || info.models[0].id, provider: 'ollama',
+      perm: old.perm || 'acceptEdits', html: old.history || '' });
+  }
+  localStorage.removeItem('cc-gui');
+  if (!state.fullAccessDefault) { // one-time switch to full access as the default
+    state.chats.forEach(c => { c.perm = 'bypassPermissions'; });
+    state.defaults.perm = 'bypassPermissions'; state.fullAccessDefault = true;
+  }
+  updateStatus();
+  if (state.activeId && chat(state.activeId)) select(state.activeId);
+  else if (state.chats.length) select(state.chats[0].id);
+  else newChat(info.home);
+}
+init();
+</script>
+</body>
+</html>
