@@ -110,6 +110,39 @@ function agentGuide(localOnly, permissionMode) {
   return lines.join('\n');
 }
 
+// ---- Safety net: a reply that hands commands to the user gets sent back to the agent ----
+const MAX_NUDGES = 2;
+const NUDGE = [
+  'Your last reply asked the user to run commands or do steps themselves. Don\'t: you have full access to this computer.',
+  'Run those commands yourself now with the Bash tool, from the working folder: installs, builds, tests, packaging, everything the task needs.',
+  'If a command fails, read the error, fix the cause and run it again. If Local only mode blocks a command, don\'t retry it; say so once.',
+  'Only leave a command for the user if it just opens the finished program for them to use, and check it works first.',
+  'Then give a short summary of what you did and the result.',
+].join('\n');
+// Does this reply tell the user to run something (instead of the agent doing it)?
+function handsBack(text) {
+  if (!text) return false;
+  const t = text.replace(/\r/g, '');
+  const terminal = /\b(terminal|command prompt|powershell|cmd(\.exe)?|command line|shell|console)\b/i;
+  const tellsUser = /\b(you('ll)? (can|should|need to|must|will need to|may need to|have to)|please|then|first|next|now)\b[^.\n]{0,40}\b(run|type|paste|enter|execute|install|open)\b/i;
+  const imperative = /(^|\n)\s*(\d+[.)]\s*|[-*]\s*)?(\*\*)?(run|type|paste|enter|execute|install|open (a |the |your )?(terminal|command prompt|powershell))\b/i;
+  const command = /```[a-z]*\n\s*(pip|python|py|npm|npx|node|yarn|pnpm|pyinstaller|git|winget|choco|cd|mkdir|dotnet|cargo|go|brew|apt|sudo|conda|uv)\b/i;
+  const inlineCommand = /`(pip|python|py|npm|npx|pyinstaller|winget|dotnet|cargo|brew|apt|sudo|conda|uv) [^`]+`/i;
+  if (/\b(type|paste|enter) (this|these|the following)\b[^.\n]{0,40}\b(terminal|command prompt|powershell|console)\b/i.test(t)) return true;
+  if (/\b(in|into|from|open) (your|a|the) (terminal|command prompt|powershell|command line)\b/i.test(t) && (command.test(t) || inlineCommand.test(t))) return true;
+  if ((tellsUser.test(t) || imperative.test(t)) && (command.test(t) || inlineCommand.test(t) || terminal.test(t))) {
+    // Just telling the user how to start the finished program is fine
+    const setupWords = /\b(pip|npm|yarn|pnpm|winget|choco|brew|apt|conda|uv)\b[^\n`]*\binstall\b|\bpyinstaller\b|\bbuild\b|\btest(s)?\b|\bcompile\b|\bpackage\b|\brequirements\.txt\b/i;
+    return setupWords.test(t);
+  }
+  return false;
+}
+
+// The user asked for instructions or told it not to run things: leave the reply as it is
+function wantsInstructions(prompt) {
+  return /\b(how (do|can|would|should) i|what (command|commands|do i (type|run))|show me (how|the command)|tell me (how|the command|what to)|explain|instructions|step[- ]by[- ]step guide|(don'?t|do not|without) (run|running|execut|install|chang))/i.test(String(prompt || ''));
+}
+
 const capsCache = new Map(); // "name@digest" -> supports tools
 async function supportsTools(m) {
   const key = `${m.name}@${m.digest}`;
@@ -312,6 +345,7 @@ const server = http.createServer(async (req, res) => {
     const { runId } = await readBody(req);
     const run = runs.get(runId);
     const child = run && !run.done ? run.child : null;
+    if (run && !run.done) run.stopped = true; // no automatic follow-up after Stop
     if (child) platform.killTree(child);
     return json(res, 200, { ok: !!child });
   }
@@ -339,46 +373,71 @@ const server = http.createServer(async (req, res) => {
     }
     const dir = cwd && fs.existsSync(cwd) ? cwd : (fs.existsSync(DEFAULT_CWD) ? DEFAULT_CWD : os.homedir());
 
-    const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-      '--model', model, '--permission-mode', permissionMode || 'bypassPermissions'];
     refreshTools();
-    args.push('--append-system-prompt', agentGuide(localOnly, permissionMode));
-    if (localOnly) args.push('--disallowedTools', ...LOCAL_ONLY_BLOCKED);
-    if (sessionId) args.push('--resume', sessionId);
+    const argsFor = resumeId => {
+      const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
+        '--model', model, '--permission-mode', permissionMode || 'bypassPermissions'];
+      args.push('--append-system-prompt', agentGuide(localOnly, permissionMode));
+      if (localOnly) args.push('--disallowedTools', ...LOCAL_ONLY_BLOCKED);
+      if (resumeId) args.push('--resume', resumeId);
+      return args;
+    };
 
     // The run belongs to the server: closing the window does not stop it
-    const run = { runId, chatId, started: Date.now(), events: [], listeners: new Set(), done: false, child: null };
+    const run = { runId, chatId, started: Date.now(), events: [], listeners: new Set(), done: false, child: null, stopped: false };
     runs.set(runId, run);
     const emit = line => { run.events.push(line); for (const l of run.listeners) l.write(line + '\n'); };
     emit(JSON.stringify({ type: 'gui', event: 'start', cwd: dir }));
-
-    const child = spawn(CLAUDE, args, { cwd: dir, env: cleanEnv(model), ...platform.agentSpawnOptions });
-    run.child = child;
-    child.stdin.end(prompt);
-
-    let buf = '';
-    child.stdout.on('data', chunk => {
-      buf += chunk.toString('utf8');
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (line) emit(line);
-      }
-    });
-    let errText = '';
-    child.stderr.on('data', c => (errText += c.toString('utf8')));
-    child.on('error', e => emit(JSON.stringify({ type: 'gui', event: 'error', message: `Could not start Claude: ${e.message}` })));
-    child.on('close', code => {
-      if (buf.trim()) emit(buf.trim());
-      if (code && errText.trim()) emit(JSON.stringify({ type: 'gui', event: 'error', message: errText.trim().slice(-2000) }));
+    const finish = code => {
       emit(JSON.stringify({ type: 'gui', event: 'end', code }));
       run.done = true;
       for (const l of run.listeners) l.end();
       run.listeners.clear();
       // keep finished runs a while so a reopened window can still pick up the ending
       setTimeout(() => runs.delete(runId), 30 * 60 * 1000);
-    });
+    };
+
+    // One agent turn. If it ends by handing commands to the user, the same session is
+    // continued automatically (up to MAX_NUDGES times) and told to run them itself.
+    let nudges = 0;
+    const turn = (text, resumeId) => {
+      const child = spawn(CLAUDE, argsFor(resumeId), { cwd: dir, env: cleanEnv(model), ...platform.agentSpawnOptions });
+      run.child = child;
+      child.stdin.end(text);
+      let buf = '', errText = '', session = resumeId, result = null;
+      const take = line => {
+        emit(line);
+        try {
+          const ev = JSON.parse(line);
+          if (ev.type === 'system' && ev.subtype === 'init') session = ev.session_id;
+          if (ev.type === 'result') result = ev;
+        } catch {}
+      };
+      child.stdout.on('data', chunk => {
+        buf += chunk.toString('utf8');
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i).trim();
+          buf = buf.slice(i + 1);
+          if (line) take(line);
+        }
+      });
+      child.stderr.on('data', c => (errText += c.toString('utf8')));
+      child.on('error', e => emit(JSON.stringify({ type: 'gui', event: 'error', message: `Could not start Claude: ${e.message}` })));
+      child.on('close', code => {
+        if (buf.trim()) take(buf.trim());
+        if (code && errText.trim()) emit(JSON.stringify({ type: 'gui', event: 'error', message: errText.trim().slice(-2000) }));
+        const reply = result && !result.is_error ? String(result.result || '') : '';
+        if (!code && !run.stopped && session && permissionMode !== 'plan' && nudges < MAX_NUDGES && !wantsInstructions(prompt)
+            && (handsBack(reply) || (process.env.CLOD_TEST_NUDGE === '1' && nudges === 0))) {
+          nudges++;
+          emit(JSON.stringify({ type: 'gui', event: 'note', message: 'Clod AI is running those commands itself instead of handing them to you…' }));
+          return turn(NUDGE, session);
+        }
+        finish(code);
+      });
+    };
+    turn(prompt, sessionId);
     return attach(run, res);
   }
 

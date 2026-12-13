@@ -1058,6 +1058,8 @@ async function sendTo(c, prompt, reattach = null) {
     // The CLI's own exit message repeats an error already shown, in a less readable form
     else if (ev.type === 'gui' && ev.event === 'error') { errored = true; if (!shownErr) add('err', ev.message); }
     else if (ev.type === 'gui' && ev.event === 'end') gotEnd = true;
+    // the server sent the reply back to the agent to run the commands itself
+    else if (ev.type === 'gui' && ev.event === 'note') { settle(); add('switch', ev.message); setStatus(c, 'thinking', 'Running the commands itself…'); }
   };
 
   try {
