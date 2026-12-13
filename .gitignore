@@ -7,14 +7,16 @@
 !/server.js
 !/library.js
 !/index.html
+!/platform.js
 !/icons/
-!/tray/
-!/installer/
+!/windows/
+!/macos/
+!/linux/
 
 # build output and generated files
-/installer/build/
-/installer/*.png
-/tray/*.ico
+/windows/installer/build/
+/windows/installer/*.png
+/windows/tray/*.ico
 *.exe
 *.log
 

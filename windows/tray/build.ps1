@@ -1,11 +1,11 @@
 # Builds "Clod AI.exe" (the tray app) with the C# compiler that ships with Windows, plus its icon files.
-# Usage: powershell -ExecutionPolicy Bypass -File tray\build.ps1
+# Usage: powershell -ExecutionPolicy Bypass -File windows\tray\build.ps1
 $ErrorActionPreference = 'Stop'
 $tray = Split-Path -Parent $MyInvocation.MyCommand.Path
-$root = Split-Path -Parent $tray
+$root = Split-Path -Parent (Split-Path -Parent $tray)   # windows\tray -> project root
 Add-Type -AssemblyName System.Drawing
 
-# ---- icon: drawn by icon.ps1 (a "C" as a neural network), sizes 16-256, PNG entries in one .ico ----
+# ---- icon: drawn by icon.ps1 (clay spark swirl and "clod" wordmark), sizes 16-256, PNG entries in one .ico ----
 . (Join-Path $tray 'icon.ps1')
 $sizes = 16, 24, 32, 48, 64, 128, 256
 $pngs = $sizes | ForEach-Object { , (New-IconPng $_) }

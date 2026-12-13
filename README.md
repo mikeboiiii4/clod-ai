@@ -51,7 +51,7 @@ Requires Windows, Node.js and PowerShell. The C# compiler that ships with Window
 node server.js            # then open http://localhost:4317
 
 # build the tray app and the installer -> "Clod AI Setup.exe"
-powershell -ExecutionPolicy Bypass -File installer\build.ps1
+powershell -ExecutionPolicy Bypass -File windows\installer\build.ps1
 ```
 
 Useful installer flags for testing: `/S` (silent), `/D=<folder>`, `/DryRun` (log what it would install, without installing), `/PretendMissing` (act as if Node.js, Ollama and Claude Code were missing). It logs to `%TEMP%\ClodAI-setup.log`.
@@ -60,18 +60,21 @@ Useful installer flags for testing: `/S` (silent), `/D=<folder>`, `/DryRun` (log
 
 | Path | What | Platform |
 |---|---|---|
-| `server.js` | Local server: runs Claude Code, talks to Ollama, downloads, stats | Cross-platform core* |
+| `server.js` | Local server: runs Claude Code, talks to Ollama, downloads, stats | Cross-platform |
 | `library.js` | Model library (reads ollama.com's catalog) | Cross-platform |
+| `platform.js` | OS-specific bits: folder picker, battery, GPU, stopping runs | Windows, macOS, Linux |
 | `index.html` | The whole interface | Cross-platform |
 | `icons/` | App icons | Cross-platform |
-| `tray/` | Tray app (`Clod AI.exe`) and icon generator | Windows |
-| `installer/` | `Clod AI Setup.exe` | Windows |
+| `windows/tray/` | Tray app (`Clod AI.exe`) and icon generator | Windows |
+| `windows/installer/` | `Clod AI Setup.exe` | Windows |
+| `macos/` | macOS version: [plan and status](macos/README.md) | macOS (in progress) |
 
-\* A few spots in `server.js` are Windows-specific today: the folder picker, battery and process commands.
+The Windows 1.0.0 release is also kept as-is on the [`windows-v1`](../../tree/windows-v1) branch.
 
 ## Roadmap
 
-- **macOS and Linux versions:** the server and interface are plain Node.js and HTML. They need a tray/launcher and installer per platform, and the few Windows-only bits in `server.js` swapped for cross-platform ones.
+- **macOS** (in progress): the server now runs on macOS; a menu bar app and `.dmg` are next. See [macos/README.md](macos/README.md).
+- **Linux:** `platform.js` covers Linux too; it needs a launcher and a package.
 
 ## License
 

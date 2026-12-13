@@ -6,6 +6,7 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 const { library } = require('./library');
+const platform = require('./platform');
 
 const PORT = Number(process.env.GUI_PORT || 4317);
 const OLLAMA = process.env.OLLAMA_URL || 'http://localhost:11434';
@@ -146,29 +147,7 @@ let power = { onBattery: false, percent: null, at: 0 };
 function refreshPower() {
   if (Date.now() - power.at < 30000) return;
   power.at = Date.now();
-  const p = spawn('powershell.exe', ['-NoProfile', '-Command',
-    '$b = Get-CimInstance Win32_Battery | Select-Object -First 1; if ($b) { "$($b.BatteryStatus) $($b.EstimatedChargeRemaining)" }'], { windowsHide: true });
-  let out = '';
-  p.stdout.on('data', c => (out += c));
-  p.on('close', () => {
-    const [status, pct] = out.trim().split(/\s+/).map(Number);
-    if (status) power = { onBattery: status === 1, percent: pct ?? null, at: power.at };
-  });
-  p.on('error', () => {});
-}
-
-function nvidia() {
-  return new Promise(resolve => {
-    const p = spawn('nvidia-smi', ['--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw',
-      '--format=csv,noheader,nounits'], { windowsHide: true });
-    let out = '';
-    p.stdout.on('data', c => (out += c));
-    p.on('error', () => resolve(null));
-    p.on('close', () => {
-      const [name, util, used, total, temp, watts] = out.trim().split(',').map(s => s.trim());
-      resolve(name ? { name, util: +util, memUsed: +used * 1048576, memTotal: +total * 1048576, temp: +temp, watts: +watts } : null);
-    });
-  });
+  platform.battery().then(b => { if (b) power = { ...b, at: power.at }; });
 }
 
 async function stats() {
@@ -181,7 +160,7 @@ async function stats() {
   // Asking the NVIDIA GPU for stats wakes it up. On battery, only ask when a model is
   // already on it, so the monitor itself doesn't drain the battery.
   const gpuInUse = loaded.some(m => m.vram > 0);
-  const gpu = (!power.onBattery || gpuInUse) ? await nvidia() : null;
+  const gpu = (!power.onBattery || gpuInUse) ? await platform.gpu() : null;
   return {
     cpu: cpuPercent(),
     cpuName: os.cpus()[0]?.model.replace(/\s+/g, ' ').trim(),
@@ -265,26 +244,11 @@ const server = http.createServer(async (req, res) => {
     catch (e) { return json(res, 502, { error: `Couldn't reach ollama.com: ${e.message}` }); }
   }
 
-  // Opens the Windows folder picker on this PC and returns the chosen path (or null if cancelled)
+  // Opens the system folder picker on this computer and returns the chosen path (or null if cancelled)
   if (req.method === 'POST' && url.pathname === '/api/pickfolder') {
     const { start } = await readBody(req);
-    const ps = [
-      '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
-      'Add-Type -AssemblyName System.Windows.Forms',
-      '$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }',
-      '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
-      '$d.Description = "Choose a working folder for Clod AI"',
-      '$d.ShowNewFolderButton = $true',
-      'if ($env:PICK_START -and (Test-Path -LiteralPath $env:PICK_START)) { $d.SelectedPath = $env:PICK_START }',
-      'if ($d.ShowDialog($owner) -eq "OK") { $d.SelectedPath }',
-    ].join('; ');
-    const p = spawn('powershell.exe', ['-NoProfile', '-STA', '-Command', ps],
-      { env: { ...process.env, PICK_START: start || DEFAULT_CWD }, windowsHide: true });
-    let out = '';
-    p.stdout.on('data', c => (out += c.toString('utf8')));
-    p.on('error', e => json(res, 500, { error: e.message }));
-    p.on('close', () => { const path = out.trim(); json(res, 200, { path: path || null }); });
-    return;
+    return json(res, 200, { path: await platform.pickFolder(start || DEFAULT_CWD) });
+
   }
 
   // Checks that a typed folder exists
@@ -304,7 +268,7 @@ const server = http.createServer(async (req, res) => {
     const { runId } = await readBody(req);
     const run = runs.get(runId);
     const child = run && !run.done ? run.child : null;
-    if (child) { try { spawn('taskkill', ['/pid', String(child.pid), '/T', '/F']); } catch { child.kill(); } }
+    if (child) platform.killTree(child);
     return json(res, 200, { ok: !!child });
   }
 
@@ -342,7 +306,7 @@ const server = http.createServer(async (req, res) => {
     const emit = line => { run.events.push(line); for (const l of run.listeners) l.write(line + '\n'); };
     emit(JSON.stringify({ type: 'gui', event: 'start', cwd: dir }));
 
-    const child = spawn(CLAUDE, args, { cwd: dir, env: cleanEnv(model), windowsHide: true });
+    const child = spawn(CLAUDE, args, { cwd: dir, env: cleanEnv(model), ...platform.agentSpawnOptions });
     run.child = child;
     child.stdin.end(prompt);
 
