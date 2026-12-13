@@ -38,11 +38,16 @@ Model notes from testing on Windows:
 
 Claude Code needs a context of at least 32K: set `OLLAMA_CONTEXT_LENGTH` for Ollama.
 
+## Continuing on another machine
+
+Read **docs/SESSION-HANDOFF.md** first: it has the history of the sessions that built Clod AI, what was learned (including the Ollama GPU memory fix), and the open threads.
+
 ## Where things stand (macOS handoff, 2026-12-12)
 
 The owner is continuing development on a MacBook. Done so far:
 - **Server:** made cross-platform through `platform.js`, but only tested on Windows.
 - **Windows parts:** moved to `windows/`.
+- **Agent:** every run gets an operating guide, and replies that hand commands back to the user are auto-continued (`agentGuide`, `handsBack` in `server.js`).
 
 Next, in order:
 1. On the Mac, install Node, Ollama (with `OLLAMA_CONTEXT_LENGTH=32768`), Claude Code and a model. Run `node server.js`, then test chats, the Activity dock, the folder picker (`osascript`), the battery (`pmset`), the model library, downloads and Stop (process-group kill).

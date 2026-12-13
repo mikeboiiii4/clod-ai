@@ -13,6 +13,7 @@
 !/windows/
 !/macos/
 !/linux/
+!/docs/
 
 # build output and generated files
 /windows/installer/build/
