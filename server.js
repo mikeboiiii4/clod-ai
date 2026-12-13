@@ -66,6 +66,50 @@ const LOCAL_ONLY_BLOCKED = [
   ].map(c => `Bash(${c}:*)`),
 ];
 
+// ---- Operating guide added to every run ----
+// Local models tend to write instructions for the user ("run pip install ...") instead of doing the work.
+// This tells the agent to work end to end on its own, and what this computer already has.
+let tools = { list: [], at: 0 };
+async function refreshTools() {
+  if (Date.now() - tools.at < 10 * 60 * 1000) return;
+  tools.at = Date.now();
+  try { tools.list = await platform.devTools(); } catch {}
+}
+refreshTools();
+
+function agentGuide(localOnly, permissionMode) {
+  const osName = platform.isWin ? 'Windows' : platform.isMac ? 'macOS' : 'Linux';
+  const installer = platform.isWin ? 'winget install -e --id <PackageId> --silent --accept-package-agreements --accept-source-agreements'
+    : platform.isMac ? 'brew install <name>' : 'the system package manager';
+  const have = tools.list.length ? tools.list.map(t => t.version ? `${t.name} ${t.version}` : t.name).join(', ') : 'unknown';
+  const lines = [
+    'You are running inside Clod AI, directly on the user\'s own computer.',
+    `Computer: ${osName}. Installed developer tools: ${have}.`,
+    '',
+    'Work like a senior engineer who finishes the job:',
+    '- Do the work yourself with your tools. Run every command yourself (installs, builds, tests, packaging). Never tell the user to run a command, open a terminal, or install something; if a step is needed, do it.',
+    '- Run commands from the working folder, or use full paths.',
+    '- After writing or changing code, run it or test it. Read any error, fix the cause, and run it again until it works.',
+    '- Don\'t start programs that wait forever (GUI apps, servers) and then wait on them; check they start and import cleanly instead, or start them in the background.',
+    '- Ask the user only for real decisions (what they want), never for things you can do or find out yourself.',
+    '- End with a short summary: what you built, where it is, and how you checked that it works.',
+  ];
+  if (permissionMode === 'plan') lines.push('', 'Plan mode is on: the user wants a plan first, so explain what you would do and don\'t change anything yet.');
+  if (localOnly) {
+    lines.push('',
+      'Local only mode is ON: internet access is blocked (web tools, downloads, package installs and other network commands).',
+      '- Use only what is already installed. If the task cannot be done without downloading something, finish everything else first,',
+      '  then say exactly what needs downloading and that the user can switch off "Local only" in Clod AI to let you install it.');
+  } else {
+    lines.push('',
+      'If something is missing, install it yourself and carry on:',
+      '- Python packages: python -m pip install <package> (check the package supports the installed Python version; pick a compatible version if not).',
+      '- Node packages: npm install <package> in the project folder.',
+      `- Programs: ${installer}.`);
+  }
+  return lines.join('\n');
+}
+
 const capsCache = new Map(); // "name@digest" -> supports tools
 async function supportsTools(m) {
   const key = `${m.name}@${m.digest}`;
@@ -297,6 +341,8 @@ const server = http.createServer(async (req, res) => {
 
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       '--model', model, '--permission-mode', permissionMode || 'bypassPermissions'];
+    refreshTools();
+    args.push('--append-system-prompt', agentGuide(localOnly, permissionMode));
     if (localOnly) args.push('--disallowedTools', ...LOCAL_ONLY_BLOCKED);
     if (sessionId) args.push('--resume', sessionId);
 

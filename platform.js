@@ -12,6 +12,7 @@ function run(cmd, args, opts = {}) {
     let p;
     try { p = spawn(cmd, args, { windowsHide: true, ...opts }); } catch { return resolve(''); }
     p.stdout.on('data', c => (out += c.toString('utf8')));
+    if (opts.stderrToo) p.stderr.on('data', c => (out += c.toString('utf8')));
     p.on('error', () => resolve(''));
     p.on('close', () => resolve(out));
   });
@@ -110,4 +111,34 @@ function killTree(child) {
   setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, 3000).unref();
 }
 
-module.exports = { isWin, isMac, battery, gpu, pickFolder, agentSpawnOptions, killTree };
+// Developer tools the agent can use, so it knows what's installed before it starts: [{ name, version }]
+const TOOLS = ['python', 'pip', 'node', 'npm', 'git', 'ffmpeg', 'dotnet', 'java', 'go', 'cargo', 'uv', ...(isWin ? ['winget'] : isMac ? ['brew'] : ['apt'])];
+function findOnPath(name) {
+  const exts = isWin ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : [''];
+  for (const dir of (process.env.PATH || '').split(require('path').delimiter)) {
+    for (const ext of exts) {
+      const p = require('path').join(dir, name + ext.toLowerCase());
+      try { if (fs.statSync(p).isFile()) return p; } catch {}
+      // Windows app aliases (winget, python from the Store) are links that stat can't follow
+      try { if (isWin && fs.lstatSync(p)) return p; } catch {}
+    }
+  }
+  return null;
+}
+async function devTools() {
+  const found = await Promise.all(TOOLS.map(async name => {
+    const exe = findOnPath(name) || (name === 'python' && !isWin ? findOnPath('python3') : null);
+    if (!exe) return null;
+    // the first line of --version, with a time limit (some tools are slow to start)
+    const flag = name === 'go' ? 'version' : name === 'ffmpeg' || name === 'java' ? '-version' : '--version';
+    // .cmd files (npm on Windows) need cmd.exe to run
+    const [cmd, args] = isWin && /\.(cmd|bat)$/i.test(exe) ? ['cmd.exe', ['/d', '/s', '/c', `""${exe}" ${flag}"`]] : [exe, [flag]];
+    const out = await Promise.race([run(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], stderrToo: true, windowsVerbatimArguments: cmd === 'cmd.exe' }),
+      new Promise(r => setTimeout(() => r(''), 10000))]);
+    const version = (out.match(/\d+\.\d+(\.\d+)?/) || [''])[0];
+    return version ? { name, version } : null; // no version: broken or not really installed (e.g. dotnet with no SDK)
+  }));
+  return found.filter(Boolean);
+}
+
+module.exports = { isWin, isMac, battery, gpu, pickFolder, agentSpawnOptions, killTree, devTools };
