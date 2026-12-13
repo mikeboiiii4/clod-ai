@@ -200,11 +200,18 @@ static class ClaudeGui
         return File.Exists(pf) ? pf : null;
     }
 
+    // Starts the Ollama server directly ("ollama serve", hidden) rather than Ollama's tray app:
+    // the tray app can fail to bring its server up, and Clod AI only needs the server.
+    // Left running on Quit, so other apps (and the next Clod AI launch) can keep using it.
     static void StartOllama()
     {
         if (Process.GetProcessesByName("ollama").Length > 0) return;
-        var app = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama", "ollama app.exe");
-        if (File.Exists(app)) Process.Start(app);
+        var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ollama", "ollama.exe");
+        if (!File.Exists(exe)) return;
+        var psi = new ProcessStartInfo(exe, "serve");
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        try { Process.Start(psi); } catch { }
     }
 
     static void OpenGui()
