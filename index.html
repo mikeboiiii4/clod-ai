@@ -61,6 +61,7 @@
   .note code { font-size: 11px; }
   .switch { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; user-select: none; }
   .switch input { display: none; }
+  .switch[hidden] { display: none; }
   .track { width: 34px; height: 19px; border-radius: 10px; background: var(--line); position: relative; flex: none; transition: background .15s; }
   .knob { position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
   .switch input:checked + .track { background: #3a9a5b; }
@@ -244,16 +245,20 @@
       <input type="checkbox" id="localOnly"><span class="track"><span class="knob"></span></span>
       <span class="switch-label">🔒 Local only</span>
     </label>
+    <label class="switch" id="installsSwitch" title="On: the agent can install packages it needs (pip, brew, npm). They download from package registries. Everything else stays blocked by Local only.">
+      <input type="checkbox" id="allowInstalls"><span class="track"><span class="knob"></span></span>
+      <span class="switch-label">📦 Allow installs</span>
+    </label>
     <div id="modeNote" class="note" style="margin-top:-4px"></div>
   </div>
   <div id="chats"></div>
   <div id="resources">
-    <div class="dl-head res-toggle" title="Click to show or hide"><span>Resources</span><span id="power" class="muted"></span></div>
+    <div class="dl-head res-toggle" title="Click to show or hide"><span>Resources</span></div>
     <div id="resBody">
       <div class="res"><span class="res-l">CPU</span><div class="bar"><div id="rCpu"></div></div><span class="res-v" id="vCpu">–</span></div>
       <div class="res"><span class="res-l">RAM</span><div class="bar"><div id="rRam"></div></div><span class="res-v" id="vRam">–</span></div>
       <div class="res"><span class="res-l">GPU</span><div class="bar"><div id="rGpu"></div></div><span class="res-v" id="vGpu">–</span></div>
-      <div class="res"><span class="res-l">VRAM</span><div class="bar"><div id="rVram"></div></div><span class="res-v" id="vVram">–</span></div>
+      <div class="res"><span class="res-l" id="lVram">VRAM</span><div class="bar"><div id="rVram"></div></div><span class="res-v" id="vVram">–</span></div>
       <div id="resModel" class="dl-sub"></div>
     </div>
   </div>
@@ -325,8 +330,7 @@
       <label><input type="checkbox" id="fVision"> Vision</label>
       <label><input type="checkbox" id="fInst"> Installed</label>
     </div>
-    <div class="lib-note muted">Only models that work here are listed: they support tools, have enough context for Claude Code, and fit this PC
-      (32 GB RAM, 8 GB GPU). <b>Fits on GPU</b> = fastest. <b>GPU + RAM</b> = works, slower. Click a model to see its sizes.</div>
+    <div class="lib-note muted">Only models that work here are listed: they support tools, have enough context for Claude Code, and fit <span id="libHw">this computer</span>. <b>Fits on GPU</b> = fastest. <b>GPU + RAM</b> = works, slower. Click a model to see its sizes.</div>
     <div id="libList"></div>
     <div class="lib-foot muted"><span id="libAge"></span></div>
   </div>
@@ -558,7 +562,7 @@ function modelNote() {
   else if (t) el.innerHTML = `<div class="mn"><b class="mn-g">Good for</b> ${esc(t.good)}</div>
       <div class="mn"><b class="mn-w">Weak at</b> ${esc(t.weak)}</div>
       <div class="mn mn-s">${esc(t.speed)}</div>`;
-  else el.textContent = m ? 'Runs locally on this PC. Not tested here yet.' : '';
+  else el.textContent = m ? `Runs locally on ${thisPC}. Not tested here yet.` : '';
 }
 
 // ---- Resource monitor: refreshes every 2 s while the page is visible ----
@@ -578,15 +582,17 @@ async function pollStats() {
       setBar('Cpu', s.cpu, s.cpu + '%');
       setBar('Ram', 100 * s.ramUsed / s.ramTotal, gibPair(s.ramUsed, s.ramTotal));
       if (s.gpu) {
-        setBar('Gpu', s.gpu.util, `${s.gpu.util}% · ${s.gpu.temp}°`);
-        $('vGpu').title = `${s.gpu.name}: ${s.gpu.temp}°C, ${s.gpu.watts} W`;
+        const hasTemp = Number.isFinite(s.gpu.temp);
+        setBar('Gpu', s.gpu.util, hasTemp ? `${s.gpu.util}% · ${s.gpu.temp}°` : `${s.gpu.util}%`);
+        $('vGpu').title = s.gpu.unified
+          ? `${s.gpu.name}. It shares memory with the CPU: the bar below is model memory on the GPU, out of what macOS lets the GPU use.`
+          : `${s.gpu.name}: ${s.gpu.temp}°C, ${s.gpu.watts} W`;
+        $('lVram').title = s.gpu.unified ? 'Model memory on the GPU. Apple Silicon has no separate VRAM: the GPU uses part of the RAM.' : '';
         setBar('Vram', 100 * s.gpu.memUsed / s.gpu.memTotal, gibPair(s.gpu.memUsed, s.gpu.memTotal));
       } else {
         setBar('Gpu', null, s.gpuAsleep ? 'asleep' : 'n/a');
         setBar('Vram', null, s.gpuAsleep ? 'asleep' : 'n/a');
       }
-      $('power').textContent = s.power?.percent == null ? '' : (s.power.onBattery ? '🔋 ' : '🔌 ') + s.power.percent + '%';
-      $('power').title = s.power?.onBattery ? 'On battery. The GPU is only checked when a model is on it, to save battery.' : 'Plugged in';
       $('resModel').innerHTML = s.loaded.length
         ? s.loaded.map(m => {
             const g = m.size ? Math.round(100 * m.vram / m.size) : 0;
@@ -619,6 +625,7 @@ async function openLibrary(refresh = false) {
     const r = await (await fetch('/api/library' + (refresh ? '?refresh=1' : ''))).json();
     if (r.error) throw new Error(r.error);
     lib = r;
+    if (r.label) $('libHw').textContent = r.label;
   } catch (e) { $('libList').innerHTML = `<div class="lib-empty err">${esc(e.message)}</div>`; return; }
   renderLibrary();
 }
@@ -1057,6 +1064,7 @@ async function sendTo(c, prompt, reattach = null) {
     else if (ev.type === 'result' && ev.is_error && ev.result) { add('err', ev.result); shownErr = true; }
     // The CLI's own exit message repeats an error already shown, in a less readable form
     else if (ev.type === 'gui' && ev.event === 'error') { errored = true; if (!shownErr) add('err', ev.message); }
+    else if (ev.type === 'gui' && ev.event === 'nudge') { settle(); add('meta', ev.message); reBusy(); setStatus(c, 'thinking', 'Running the commands itself…'); }
     else if (ev.type === 'gui' && ev.event === 'end') gotEnd = true;
   };
 
@@ -1065,7 +1073,7 @@ async function sendTo(c, prompt, reattach = null) {
       ? await fetch('/api/run?id=' + encodeURIComponent(L.runId))
       : await fetch('/api/chat', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt, sessionId: c.sessionId, runId: L.runId, chatId: c.id, model: c.model, cwd: c.cwd, localOnly: state.localOnly, permissionMode: c.perm })
+          body: JSON.stringify({ prompt, sessionId: c.sessionId, runId: L.runId, chatId: c.id, model: c.model, cwd: c.cwd, localOnly: state.localOnly, allowInstalls: state.allowInstalls, permissionMode: c.perm })
         });
     if (res.status === 404) { gone = true; throw new Error('gone'); }
     const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
@@ -1143,8 +1151,14 @@ function updateStatus() {
     (info.ollamaUp ? 'Ollama running' : 'Ollama not reachable — start Ollama') + (n ? ` · ${n} working` : '');
 }
 
+let thisPC = 'this PC';
 async function loadModels(reselect = true) {
   info = await (await fetch('/api/info')).json();
+  // Wording for this computer: "this Mac" or "this PC", and a folder example in its style
+  thisPC = info.os === 'darwin' ? 'this Mac' : 'this PC';
+  $('cwd').placeholder = info.os === 'win32' ? 'D:\\path\\to\\folder' : '/path/to/folder';
+  const lock = document.querySelector('label.switch');
+  if (lock) lock.title = lock.title.replace('this PC', thisPC);
   info.noModels = info.ollamaUp === false && !info.models.length;
   if (!info.models.length) info.models = [{ id: 'gemma4:e4b', label: 'gemma4:e4b', provider: 'ollama' }];
   // Models that can't use tools can't run Claude Code: list them last, greyed out
@@ -1160,10 +1174,10 @@ async function loadModels(reselect = true) {
 // The models that can be picked now: cloud models only while Local only is off
 const usable = m => m && m.tools !== false && !(state.localOnly && m.cloud);
 function renderModels() {
-  const opt = m => `<option value="${esc(modelKey(m.provider, m.id))}"${m.tools === false ? ' disabled' : ''}>${esc(m.label)}${m.tools === false ? ' (no tool support)' : ''}</option>`;
+  const opt = m => `<option value="${esc(modelKey(m.provider, m.id))}"${m.tools === false ? ' disabled' : ''}>${esc(m.label)}${m.tools === false ? " (can't run tools)" : ''}</option>`;
   const local = info.models.filter(m => !m.cloud), cloud = info.models.filter(m => m.cloud);
   $('model').innerHTML = (!state.localOnly && cloud.length)
-    ? `<optgroup label="On this PC">${local.map(opt).join('')}</optgroup><optgroup label="Ollama cloud (online)">${cloud.map(opt).join('')}</optgroup>`
+    ? `<optgroup label="On ${thisPC}">${local.map(opt).join('')}</optgroup><optgroup label="Ollama cloud (online)">${cloud.map(opt).join('')}</optgroup>`
     : local.map(opt).join('');
 }
 
@@ -1171,14 +1185,19 @@ function renderModels() {
 function applyLocalOnly() {
   $('localOnly').checked = state.localOnly;
   document.body.classList.toggle('online', !state.localOnly);
+  $('allowInstalls').checked = state.allowInstalls;
+  $('installsSwitch').hidden = !state.localOnly; // with Local only off, installs are allowed anyway
   $('modeNote').textContent = state.localOnly
-    ? 'Web tools, cloud models and network commands are blocked.'
+    ? (state.allowInstalls
+        ? 'Web tools, cloud models and network commands are blocked. Package installs are allowed.'
+        : 'Web tools, cloud models, network commands and package installs are blocked.')
     : 'Online: web tools, cloud models and network commands allowed.';
   renderModels();
   if (active()) select(state.activeId);
   if (lib) renderLibrary();
 }
 $('localOnly').onchange = () => { state.localOnly = $('localOnly').checked; applyLocalOnly(); save(); };
+$('allowInstalls').onchange = () => { state.allowInstalls = $('allowInstalls').checked; applyLocalOnly(); save(); };
 
 async function init() {
   // No chats in this browser (e.g. Chrome data was cleared): restore them from the backup file
@@ -1189,6 +1208,7 @@ async function init() {
     } catch {}
   }
   if (state.localOnly === undefined) state.localOnly = true; // private by default
+  if (state.allowInstalls === undefined) state.allowInstalls = true; // the agent can set up what a task needs
   if (state.dockOpen === undefined) state.dockOpen = true;
   // steps left "running" by a reload or closed window can't finish any more
   for (const c of state.chats) for (const s of c.activity?.steps || [])

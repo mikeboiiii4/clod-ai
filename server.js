@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
-const { library } = require('./library');
+const { library, TOOLS_AS_TEXT } = require('./library');
 const platform = require('./platform');
 
 const PORT = Number(process.env.GUI_PORT || 4317);
@@ -26,7 +26,11 @@ function attach(run, res) {
   res.on('close', () => run.listeners.delete(res)); // window closed: stop sending, keep working
 }
 // one backup per port, so a test copy on another port never overwrites the real chats
-const STATE_FILE = path.join(__dirname, PORT === 4317 ? 'chats-backup.json' : `chats-backup-${PORT}.json`);
+// Where the server keeps its own files (chat backup, download queue, library cache): next to it,
+// unless CLOD_DATA_DIR says otherwise (the packaged Mac app, whose own folder must not change)
+const DATA_DIR = process.env.CLOD_DATA_DIR || __dirname;
+try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch {}
+const STATE_FILE = path.join(DATA_DIR, PORT === 4317 ? 'chats-backup.json' : `chats-backup-${PORT}.json`);
 
 // Local only: every chat runs on a model in the local Ollama
 function cleanEnv(model) {
@@ -61,10 +65,27 @@ const isCloud = m => !!m.remote_host || /cloud/i.test(m.name || m);
 const LOCAL_ONLY_BLOCKED = [
   'WebFetch', 'WebSearch',
   ...['curl', 'wget', 'Invoke-WebRequest', 'Invoke-RestMethod', 'iwr', 'irm', 'ssh', 'scp', 'sftp', 'ftp',
-    'git push', 'git pull', 'git fetch', 'git clone', 'git remote', 'npm install', 'npm i', 'npm publish', 'npx',
-    'pip install', 'pip download', 'yarn', 'pnpm', 'winget', 'choco', 'scoop', 'nc', 'telnet', 'ollama pull', 'ollama push',
+    'git push', 'git pull', 'git fetch', 'git clone', 'git remote', 'npm publish', 'softwareupdate',
+    'nc', 'telnet', 'ollama pull', 'ollama push',
   ].map(c => `Bash(${c}:*)`),
 ];
+// Package installs: they download from package registries. Under Local only they are blocked
+// unless "Allow installs" is on (the default), so the agent can set up what a task needs.
+const INSTALLS_BLOCKED = [
+  'npm install', 'npm i', 'npx', 'yarn', 'pnpm', 'bun',
+  'pip install', 'pip3 install', 'pip download', 'python -m pip', 'python3 -m pip', 'pipx', 'uv',
+  'gem install', 'cargo install', 'go install', 'conda install',
+  'winget', 'choco', 'scoop', 'brew', 'port',
+].map(c => `Bash(${c}:*)`);
+
+// A reply that hands the user shell commands (a bash/sh code block) instead of running them
+const COMMANDS_FOR_USER = /```(?:bash|sh|zsh|shell|console|terminal)\b|\b(?:to run (?:it|this|the (?:app|program|script|code))|you can (?:now )?run|run (?:it|this) (?:with|using|by)|(?:in|open) (?:your|a|the) terminal|save (?:it|this|the code) (?:as|to|in))\b/i;
+const RUN_IT_YOURSELF = "Don't give me commands to run: I won't run them. Run them yourself now with your Bash tool (write files with your Write tool), fix any errors and keep going until the task is done. Start apps with windows, and servers, in the background with a log: `python app.py > app.log 2>&1 &`, then `sleep 3; cat app.log` to check it really started, and fix any error you find (install what's missing). Then tell me what you did and what you checked.";
+// ...unless the user asked to be shown how (then commands in the reply are the answer)
+const ASKED_FOR_COMMANDS = /\b(how (do|can|would|should) i|what('s| is)? the command|which command|show me (the|how)|explain|teach me|don'?t run)\b/i;
+// Some models write a tool call as plain JSON text, which Claude Code can't run
+const TOOL_CALL_AS_TEXT = /\{\s*"name"\s*:\s*"(?:Bash|Write|Edit|Read|Glob|Grep|TodoWrite)"\s*,\s*"(?:arguments|parameters|input)"/;
+// Models that do that every time are listed in library.js (TOOLS_AS_TEXT)
 
 const capsCache = new Map(); // "name@digest" -> supports tools
 async function supportsTools(m) {
@@ -75,6 +96,7 @@ async function supportsTools(m) {
     const r = await fetch(`${OLLAMA}/api/show`, { method: 'POST', body: JSON.stringify({ model: m.name }), signal: AbortSignal.timeout(4000) });
     const caps = (await r.json()).capabilities;
     if (Array.isArray(caps)) ok = caps.includes('tools');
+    if (TOOLS_AS_TEXT.test(m.name)) ok = false;
   } catch {}
   capsCache.set(key, ok);
   return ok;
@@ -82,7 +104,7 @@ async function supportsTools(m) {
 
 // Model downloads run one at a time on the server, so they keep going if the page is closed
 // Unfinished downloads are saved to a file and resumed when the server restarts
-const QUEUE_FILE = path.join(__dirname, 'downloads-queue.json');
+const QUEUE_FILE = path.join(DATA_DIR, 'downloads-queue.json');
 const downloads = [];
 function saveQueue() {
   try { fs.writeFileSync(QUEUE_FILE, JSON.stringify(downloads.filter(d => !d.done).map(d => d.name))); } catch {}
@@ -160,11 +182,11 @@ async function stats() {
   // Asking the NVIDIA GPU for stats wakes it up. On battery, only ask when a model is
   // already on it, so the monitor itself doesn't drain the battery.
   const gpuInUse = loaded.some(m => m.vram > 0);
-  const gpu = (!power.onBattery || gpuInUse) ? await platform.gpu() : null;
+  const gpu = (!power.onBattery || gpuInUse || platform.isMac) ? await platform.gpu(loaded) : null;
   return {
     cpu: cpuPercent(),
     cpuName: os.cpus()[0]?.model.replace(/\s+/g, ' ').trim(),
-    ramUsed: os.totalmem() - os.freemem(), ramTotal: os.totalmem(),
+    ramUsed: await platform.ramUsed(), ramTotal: os.totalmem(),
     gpu, gpuAsleep: !gpu && power.onBattery,
     power, loaded,
   };
@@ -219,7 +241,7 @@ const server = http.createServer(async (req, res) => {
       id: m.name, label: m.name, provider: 'ollama', size: m.size, cloud: isCloud(m), tools: await supportsTools(m),
     })));
     const home = fs.existsSync(DEFAULT_CWD) ? DEFAULT_CWD : os.homedir();
-    return json(res, 200, { models, home, claude: CLAUDE, ollamaUp: models.length > 0 });
+    return json(res, 200, { models, home, claude: CLAUDE, ollamaUp: models.length > 0, os: process.platform });
   }
 
   // Queues an Ollama model download; progress is read from /api/downloads
@@ -268,7 +290,7 @@ const server = http.createServer(async (req, res) => {
     const { runId } = await readBody(req);
     const run = runs.get(runId);
     const child = run && !run.done ? run.child : null;
-    if (child) platform.killTree(child);
+    if (child) { run.stopped = true; platform.killTree(child); }
     return json(res, 200, { ok: !!child });
   }
 
@@ -288,6 +310,7 @@ const server = http.createServer(async (req, res) => {
     try { body = await readBody(req); } catch { return json(res, 400, { error: 'bad json' }); }
     const { prompt, sessionId, model, cwd, permissionMode, runId, chatId } = body;
     const localOnly = body.localOnly !== false; // on unless the page turns it off
+    const allowInstalls = body.allowInstalls !== false; // on unless the page turns it off
     if (localOnly && isCloud(String(model))) {
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
       res.write(JSON.stringify({ type: 'gui', event: 'error', message: 'This is a cloud model. Turn off Local only to use it.' }) + '\n');
@@ -297,42 +320,69 @@ const server = http.createServer(async (req, res) => {
 
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       '--model', model, '--permission-mode', permissionMode || 'bypassPermissions'];
-    if (localOnly) args.push('--disallowedTools', ...LOCAL_ONLY_BLOCKED);
-    if (sessionId) args.push('--resume', sessionId);
+    // The agent never changes Claude Code's own settings (that's how a blocked command would be unblocked)
+    args.push('--disallowedTools', 'Skill(update-config)');
+    if (localOnly) args.push(...LOCAL_ONLY_BLOCKED, ...(allowInstalls ? [] : INSTALLS_BLOCKED));
+    const notes = platform.agentNotes({ localOnly, allowInstalls });
+    if (notes) args.push('--append-system-prompt', notes);
 
     // The run belongs to the server: closing the window does not stop it
-    const run = { runId, chatId, started: Date.now(), events: [], listeners: new Set(), done: false, child: null };
+    const run = { runId, chatId, started: Date.now(), events: [], listeners: new Set(), done: false, child: null, stopped: false };
     runs.set(runId, run);
     const emit = line => { run.events.push(line); for (const l of run.listeners) l.write(line + '\n'); };
     emit(JSON.stringify({ type: 'gui', event: 'start', cwd: dir }));
+    const env = await platform.agentEnv(cleanEnv(model));
+    let nudges = 0; // follow-ups sent this run (at most 2)
 
-    const child = spawn(CLAUDE, args, { cwd: dir, env: cleanEnv(model), ...platform.agentSpawnOptions });
-    run.child = child;
-    child.stdin.end(prompt);
-
-    let buf = '';
-    child.stdout.on('data', chunk => {
-      buf += chunk.toString('utf8');
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (line) emit(line);
-      }
-    });
-    let errText = '';
-    child.stderr.on('data', c => (errText += c.toString('utf8')));
-    child.on('error', e => emit(JSON.stringify({ type: 'gui', event: 'error', message: `Could not start Claude: ${e.message}` })));
-    child.on('close', code => {
-      if (buf.trim()) emit(buf.trim());
-      if (code && errText.trim()) emit(JSON.stringify({ type: 'gui', event: 'error', message: errText.trim().slice(-2000) }));
-      emit(JSON.stringify({ type: 'gui', event: 'end', code }));
-      run.done = true;
-      for (const l of run.listeners) l.end();
-      run.listeners.clear();
-      // keep finished runs a while so a reopened window can still pick up the ending
-      setTimeout(() => runs.delete(runId), 30 * 60 * 1000);
-    });
+    // One pass of the agent. When its last message hands the user commands to run, it's sent back
+    // (up to twice) to run them itself: the user shouldn't have to do the work.
+    const startAgent = (text, resumeId) => {
+      const child = spawn(CLAUDE, resumeId ? [...args, '--resume', resumeId] : args, { cwd: dir, env, ...platform.agentSpawnOptions });
+      run.child = child;
+      child.stdin.end(text);
+      let buf = '', errText = '', session = resumeId, toolCalls = 0, reply = '', lastReply = '';
+      const look = line => {
+        try {
+          const ev = JSON.parse(line);
+          if (ev.session_id) session = ev.session_id;
+          if (ev.type === 'assistant') {
+            const said = (ev.message?.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+            for (const b of ev.message?.content || []) if (b.type === 'tool_use') toolCalls++;
+            if (said.trim()) { reply += said + '\n'; lastReply = said; }
+          }
+        } catch {}
+      };
+      child.stdout.on('data', chunk => {
+        buf += chunk.toString('utf8');
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i).trim();
+          buf = buf.slice(i + 1);
+          if (line) { look(line); emit(line); }
+        }
+      });
+      child.stderr.on('data', c => (errText += c.toString('utf8')));
+      child.on('error', e => emit(JSON.stringify({ type: 'gui', event: 'error', message: `Could not start Claude: ${e.message}` })));
+      child.on('close', code => {
+        if (buf.trim()) { look(buf.trim()); emit(buf.trim()); }
+        if (code && errText.trim()) emit(JSON.stringify({ type: 'gui', event: 'error', message: errText.trim().slice(-2000) }));
+        const finished = code === 0 && !run.stopped && permissionMode !== 'plan';
+        if (finished && toolCalls === 0 && TOOL_CALL_AS_TEXT.test(reply)) {
+          emit(JSON.stringify({ type: 'gui', event: 'error', message: `${model} wrote its tool calls as text instead of making them, so nothing ran. This model can't run commands through Claude Code: switch to another model (qwen3:8b works) and send your message again.` }));
+        } else if (finished && nudges < 2 && session && COMMANDS_FOR_USER.test(lastReply) && !ASKED_FOR_COMMANDS.test(String(prompt))) {
+          nudges++;
+          emit(JSON.stringify({ type: 'gui', event: 'nudge', message: 'It gave you commands instead of running them: asked it to run them itself.' }));
+          return startAgent(RUN_IT_YOURSELF, session);
+        }
+        emit(JSON.stringify({ type: 'gui', event: 'end', code }));
+        run.done = true;
+        for (const l of run.listeners) l.end();
+        run.listeners.clear();
+        // keep finished runs a while so a reopened window can still pick up the ending
+        setTimeout(() => runs.delete(runId), 30 * 60 * 1000);
+      });
+    };
+    startAgent(prompt, sessionId);
     return attach(run, res);
   }
 
@@ -355,6 +405,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
+  platform.ensurePythonEnv(); // made once, in the background, before the first chat needs it
   if (downloads.length) runQueue(); // resume downloads left from last time
   console.log(`Clod AI running at http://localhost:${PORT}  (claude: ${CLAUDE}, ollama: ${OLLAMA})`);
 });

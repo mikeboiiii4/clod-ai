@@ -1,10 +1,10 @@
 // Reads the public model library on ollama.com so the GUI can browse it.
-// Only plain page requests are sent: no prompts, files or anything about this PC.
+// Only plain page requests are sent: no prompts, files or anything about this computer.
 const fs = require('fs');
 const path = require('path');
 
 const SITE = 'https://ollama.com';
-const CACHE_FILE = path.join(__dirname, 'library-cache.json');
+const CACHE_FILE = path.join(process.env.CLOD_DATA_DIR || __dirname, 'library-cache.json'); // see DATA_DIR in server.js
 const MAX_AGE = 12 * 60 * 60 * 1000; // refresh the list twice a day at most
 
 const decode = s => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
@@ -38,23 +38,25 @@ function parseList(html) {
 
 // What this GUI can run. Claude Code needs tool calling and ~13K tokens just for its instructions.
 const MIN_CONTEXT = 32000;
-const MAX_LOCAL_BYTES = 28e9;  // 32 GB RAM + 8 GB VRAM, minus room for Windows and apps
-const GPU_BYTES = 7e9;         // model fits in the RTX 4060's 8 GB (a long context can still spill to RAM)
-// Formats this Windows PC can't use: MLX is Apple-only; nvfp4/mxfp8 need newer GPUs than an RTX 4060
-const UNSUPPORTED = /mlx|nvfp4|mxfp/i;
+// Models that write tool calls as plain text instead of making them, so nothing ever runs
+// (Ollama still lists them as supporting tools). Tested: qwen2.5-coder:7b.
+const TOOLS_AS_TEXT = /^qwen2\.5-coder(:|$)/i;
+// Sizes and formats this computer can run (see platform.js)
+const LIMITS = require('./platform').modelLimits();
+const LIMITS_KEY = `${LIMITS.maxLocal}|${LIMITS.gpu}|${LIMITS.unsupported}|${LIMITS.cloud}|${TOOLS_AS_TEXT}`; // a cache made for other limits is redone
 const ctxNum = s => { const m = String(s || '').match(/([\d.]+)\s*([KM]?)/i); return m ? parseFloat(m[1]) * ({ K: 1e3, M: 1e6 }[m[2].toUpperCase()] || 1) : 0; };
 
 // Keep only the sizes this GUI can use, and mark where each one runs
 function usableVariants(all) {
   const byDigest = new Map();
   for (const t of all) {
-    if (ctxNum(t.context) < MIN_CONTEXT || UNSUPPORTED.test(t.tag)) continue;
-    if (!t.cloud && (!t.bytes || t.bytes > MAX_LOCAL_BYTES)) continue;
+    if (ctxNum(t.context) < MIN_CONTEXT || LIMITS.unsupported.test(t.tag) || (t.cloud && !LIMITS.cloud)) continue;
+    if (!t.cloud && (!t.bytes || t.bytes > LIMITS.maxLocal)) continue;
     const short = t.tag.split(':')[1] || 'latest';
     // "latest" is an alias of another size: keep the named one
     const prev = byDigest.get(t.digest);
     if (prev && (short === 'latest' || !prev.tag.endsWith(':latest'))) continue;
-    byDigest.set(t.digest, { ...t, fit: t.cloud ? 'cloud' : t.bytes <= GPU_BYTES ? 'gpu' : 'gpu+ram' });
+    byDigest.set(t.digest, { ...t, fit: t.cloud ? 'cloud' : t.bytes <= LIMITS.gpu ? 'gpu' : 'gpu+ram' });
   }
   // plain sizes (8b, 30b) before quantization variants (8b-q8_0)
   return [...byDigest.values()].sort((a, b) =>
@@ -72,7 +74,7 @@ async function fetchList() {
     if (!added) break;
   }
   // Only tool-capable models can run Claude Code; read their sizes, a few at a time
-  const tools = [...seen.values()].filter(m => m.caps.includes('tools'));
+  const tools = [...seen.values()].filter(m => m.caps.includes('tools') && !TOOLS_AS_TEXT.test(m.name));
   for (let i = 0; i < tools.length; i += 4) {
     await Promise.all(tools.slice(i, i + 4).map(async m => {
       try { m.variants = usableVariants(await tags(m.name)); } catch { m.variants = []; }
@@ -83,12 +85,13 @@ async function fetchList() {
 
 async function library(force = false) {
   if (!listCache) try { listCache = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')); } catch {}
+  if (listCache && listCache.limits !== LIMITS_KEY) listCache = null;
   const fresh = listCache && Date.now() - listCache.at < MAX_AGE;
   if (fresh && !force) return listCache;
   if (!listLoading) {
     listLoading = fetchList()
       .then(models => {
-        listCache = { at: Date.now(), models };
+        listCache = { at: Date.now(), limits: LIMITS_KEY, label: LIMITS.label, models };
         try { fs.writeFileSync(CACHE_FILE, JSON.stringify(listCache)); } catch {}
         return listCache;
       })
@@ -127,4 +130,4 @@ async function tags(name) {
   return out;
 }
 
-module.exports = { library };
+module.exports = { library, TOOLS_AS_TEXT };
